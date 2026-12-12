@@ -64,7 +64,7 @@ uvicorn app.main:app --env-file .env --reload
 
 The two services share `INTERNAL_SECRET` (at least 32 characters). Next.js sends it to the AI service on every call; the browser never talks to the AI service. Set `AI_SERVICE_URL` and `INTERNAL_SECRET` in `apps/web/.env` too. Without Cloudinary keys, run the AI service with `WORKER_ENABLED=false`: hotspots work, text extraction doesn't.
 
-> **Local database note:** `npx prisma dev` runs PGlite, which serves one connection at a time. With both services pointed at it, a request now and then fails with a Postgres protocol error and succeeds on the next refresh. A real Postgres (Neon, Docker) doesn't do this.
+> **Local database note:** `npx prisma dev` runs PGlite, which serves one connection at a time. With both services pointed at it, a request now and then fails with a Postgres protocol error and succeeds on the next refresh. I've only seen this on `prisma dev`; CI's Postgres 17 runs both services' tests cleanly.
 
 ## Tests
 
