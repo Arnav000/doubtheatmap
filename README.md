@@ -1,0 +1,74 @@
+# DoubtHeatmap
+
+Students mark the parts of each lecture slide that confused them. The teacher sees a heatmap of the class. In later phases, a vision model drafts explanations for the worst hotspots. The teacher reviews each draft before any student sees it, and every result is measured.
+
+> **Status:** Phase 0 (foundation) of 8. See [`docs/SPEC.md`](docs/SPEC.md) for the plan and [`docs/decisions.md`](docs/decisions.md) for why things are built the way they are.
+
+## What works today (Phase 0)
+
+- **Teacher accounts:** sign up, log in and log out.
+  - Passwords are hashed with bcrypt.
+  - Sessions are signed cookies.
+  - Logins are rate-limited.
+- **Lecture upload:**
+  - The PDF goes straight from the browser to Cloudinary, with a server-signed upload.
+  - The server then re-checks the file's type, size and page count.
+  - The upload produces a join code and one slide per page.
+- **Slide text:** the AI service reads each page's text in the background, and the lecture page shows its progress.
+- **Students:** join with the code, get an anonymous server-issued ID, and browse the slides.
+
+## Layout
+
+```
+apps/web/       Next.js 16 (App Router): UI, auth, upload, lectures. Prisma 7.
+services/ai/    FastAPI + SQLAlchemy: text-extraction worker (more AI work from Phase 2).
+prisma/         schema.prisma + migrations: the only source of truth for the database.
+docs/           SPEC.md (phase plan), decisions.md (design decisions).
+.github/        CI: lint, types, tests, build, schema-drift check, secret scan.
+```
+
+## Run it locally
+
+You need Node 24+ and Python 3.12+. You also need a Postgres database (a Neon branch, or `npx prisma dev` for a local one) and a Cloudinary account.
+
+**Web app** (http://localhost:3000):
+
+```bash
+cd apps/web
+cp .env.example .env          # then fill in the values
+npm install                   # also generates the Prisma client
+npx prisma migrate deploy     # creates the tables
+npm run dev
+```
+
+**AI service** (http://localhost:8000/health):
+
+```bash
+cd services/ai
+cp .env.example .env          # same database and Cloudinary account as the web app
+python -m venv .venv
+.venv/Scripts/activate        # macOS/Linux: source .venv/bin/activate
+pip install -e ".[dev]"
+uvicorn app.main:app --env-file .env --reload
+```
+
+## Tests
+
+```bash
+# web
+cd apps/web && npm run lint && npm run typecheck && npm test
+
+# ai (database tests need a database migrated with `npx prisma migrate deploy`)
+cd services/ai && ruff check . && mypy app tests
+TEST_DATABASE_URL=postgresql://... pytest
+```
+
+CI runs all of the above. It also runs the Python tests against a real Postgres that Prisma has migrated, and a `gitleaks` secret scan.
+
+## Credits
+
+v1 was built with [ARIHANTJAIN2006](https://github.com/ARIHANTJAIN2006), in `Classroom-Doubt-Heatmap-`. v2 is a rewrite.
+
+## What I learned
+
+_To be written._

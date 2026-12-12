@@ -1,0 +1,48 @@
+[project]
+name = "doubtheatmap-ai"
+version = "0.1.0"
+description = "DoubtHeatmap AI service: slide text extraction (Phase 0), hotspots and generation (later phases)."
+requires-python = ">=3.12"
+dependencies = [
+  "fastapi~=0.168.0",
+  "uvicorn[standard]~=0.56.0",
+  "sqlalchemy~=2.1.10",
+  "psycopg[binary]~=3.3.10",
+  "pymupdf~=2.2",
+  "httpx~=0.29.0",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest~=9.2",
+  "ruff~=0.17.7",
+  "mypy~=2.4",
+]
+
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["app*"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+ignore_missing_imports = true
+
+# PyMuPDF ships without type hints, so allow untyped calls where it's used.
+[[tool.mypy.overrides]]
+module = ["app.text_extraction", "tests.pdfs"]
+disallow_untyped_calls = false
+warn_return_any = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

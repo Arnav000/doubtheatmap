@@ -1,0 +1,32 @@
+// Reads env vars on first use (not at import), so `next build` and unit tests
+// don't need production secrets present.
+function required(name: string): string {
+  const value = process.env[name];
+  if (!value) throw new Error(`Missing required env var ${name}`);
+  return value;
+}
+
+function intOr(name: string, fallback: number): number {
+  const raw = process.env[name];
+  if (!raw) return fallback;
+  const parsed = Number(raw);
+  if (!Number.isInteger(parsed) || parsed <= 0) {
+    throw new Error(`Env var ${name} must be a positive integer`);
+  }
+  return parsed;
+}
+
+export const env = {
+  databaseUrl: () => required("DATABASE_URL"),
+  sessionSecret: () => required("SESSION_SECRET"),
+  participantSecret: () => required("PARTICIPANT_SECRET"),
+  cloudinary: () => ({
+    cloudName: required("CLOUDINARY_CLOUD_NAME"),
+    apiKey: required("CLOUDINARY_API_KEY"),
+    apiSecret: required("CLOUDINARY_API_SECRET"),
+  }),
+  uploadLimits: () => ({
+    maxBytes: intOr("UPLOAD_MAX_BYTES", 20 * 1024 * 1024),
+    maxPages: intOr("UPLOAD_MAX_PAGES", 150),
+  }),
+};
