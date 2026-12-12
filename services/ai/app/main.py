@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
+from app.api import router
 from app.cloudinary import download_pdf
 from app.config import load_settings
 from app.db import make_engine
@@ -14,15 +15,18 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 
 
 @asynccontextmanager
-async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = load_settings()
     engine = make_engine(settings.database_url)
+    app.state.settings = settings
+    app.state.engine = engine
     stop = threading.Event()
     worker: threading.Thread | None = None
-    if settings.worker_enabled:
+    if settings.cloudinary is not None:  # set exactly when the worker is enabled
+        creds = settings.cloudinary
         worker = threading.Thread(
             target=run_forever,
-            args=(engine, settings, lambda public_id: download_pdf(public_id, settings.cloudinary), stop),
+            args=(engine, settings, lambda public_id: download_pdf(public_id, creds), stop),
             name="text-extraction-worker",
             daemon=True,
         )
@@ -35,8 +39,9 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
 
 
 # No CORS: the browser never calls this service. Only Next.js does, server to
-# server (AI routes arrive in Phase 3, behind X-Internal-Secret).
+# server, with X-Internal-Secret (see app/api.py).
 app = FastAPI(title="DoubtHeatmap AI service", lifespan=lifespan)
+app.include_router(router)
 
 
 @app.get("/health")

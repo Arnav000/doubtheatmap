@@ -73,3 +73,28 @@ Each student gets at most one whole-slide mark per slide, and it doesn't use up 
 
 **D-017: Mark rules live in plain functions that take ids, not cookies.**
 `lib/marks.ts` and `lib/heatmap-data.ts` take the database client and the caller's ids as arguments. Route handlers resolve the ids from signed cookies and call them. This keeps the ownership and cap rules testable against a real database in CI without faking Next.js request context.
+
+## Phase 2
+
+**D-018: The hotspot threshold uses active students as the denominator, not students who marked.**
+A cell is hot when its unique students reach `max(3, 15% of active students)`. Active means every student who joined the lecture, or, while it's live, those whose page polled in the last 120 seconds. Dividing by "students who marked something" would inflate every percentage: if 4 of 40 students mark anything and all 4 mark one spot, that spot would be "100%" instead of 10%.
+- The threshold is computed in integers (`ceil(15 × active / 100)`), so a cell exactly on the boundary (6 of 40) is always hot. A float `0.15 × 40` can land a hair above 6.
+
+**D-019: Hotspots are computed in the AI service, and the heatmap doesn't depend on it.**
+The spec puts hotspots in Python next to the generation pipeline that consumes them. Next.js checks the session and lecture ownership, then calls `/internal/...` with `X-Internal-Secret` (compared in constant time) and the teacher's id, which the service uses to re-check ownership in SQL.
+- If the service is missing or down, the proxy returns 503 or 502 and only the hotspot panel says so. The density overlay is still computed in Next.js, so the core product works without the AI service.
+- If the service rejects our secret, the browser gets a generic 502 and the server logs the misconfiguration. Nothing about the secret reaches the browser.
+
+**D-020: Cluster counts are unions, and whole-slide marks count in every cell.**
+A whole-slide mark adds its student to every cell (the spec's "adds its weight to every cell"). Counts are sets of participant ids, so a student with a whole-slide mark and a point mark in the same cell counts once, and a cluster's `uniqueStudents` is the union across its cells, not the sum. `markCount` is the point marks inside the cluster plus every whole-slide mark on the slide.
+- Clusters use 8-connectivity (diagonal cells merge), configurable to 4 in `detect()`. The search is a 20-line BFS: no numpy or scipy.
+
+**D-021: A snapshot names its hotspot by grid cells; the server recomputes it.**
+"Explain this" sends `{slideNumber, grid, key}`, where the key is the cell rectangle (`col.row.cols.rows`). The AI service runs detection again in the same transaction as the insert and freezes what it finds. A bbox or count sent by the browser would let anyone store a made-up hotspot. If marks changed and that hotspot no longer exists, the answer is 409 and the teacher picks again.
+
+**D-022: Whole-slide students are labelled on the hotspot, not added to the overlay.**
+The overlay leaves whole-slide marks out (D-016), but hotspots include them, so three whole-slide marks give a box over the whole slide with no colour under it. Rather than paint every cell, each hotspot says "includes N who marked the whole slide". The overlay stays a picture of where students pointed.
+
+**D-023: `AI_EXPLAIN_ENABLED` gates the Explain buttons and the snapshot route, not the hotspot boxes.**
+Hotspot detection is counting, not AI, so the boxes show with the flag off. Snapshots exist only to feed generation, so with the flag off the buttons are hidden and the route returns 404. In Phase 2 a snapshot is all "Explain this" does, and the confirmation says explanations aren't generated yet.
+

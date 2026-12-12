@@ -3,7 +3,8 @@
 import type { PrismaClient } from "@/lib/generated/prisma/client";
 import { binMarks, type HeatGrid } from "@/lib/heatmap";
 
-/** A student counts as active if their page polled within this window. */
+/** A student counts as active if their page polled within this window.
+ * services/ai/app/lecture_hotspots.py uses the same value for the hotspot threshold. */
 export const ACTIVE_WINDOW_SECONDS = 120;
 
 export interface SlideSummary {

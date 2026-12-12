@@ -34,6 +34,19 @@ text_status_enum = Enum(
 )
 
 
+class HotspotSource(enum.StrEnum):
+    organic = "organic"
+    curated = "curated"
+
+
+hotspot_source_enum = Enum(
+    HotspotSource,
+    name="HotspotSource",
+    create_type=False,
+    values_callable=lambda e: [m.value for m in e],
+)
+
+
 def _ts(nullable: bool = False, default: bool = True) -> Mapped[datetime]:
     return mapped_column(
         DateTime(timezone=True),
@@ -101,6 +114,25 @@ class ConfusionMark(Base):
     x: Mapped[float | None] = mapped_column(Double, nullable=True)
     y: Mapped[float | None] = mapped_column(Double, nullable=True)
     wholeSlide: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    createdAt: Mapped[datetime] = _ts()
+
+
+class Hotspot(Base):
+    """A frozen snapshot of a detected hotspot (see app/hotspots.py)."""
+
+    __tablename__ = "Hotspot"
+
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, server_default=UUID_DEFAULT)
+    slideId: Mapped[str] = mapped_column(Uuid(as_uuid=False), ForeignKey("Slide.id", ondelete="CASCADE"))
+    x: Mapped[float] = mapped_column(Double)
+    y: Mapped[float] = mapped_column(Double)
+    w: Mapped[float] = mapped_column(Double)
+    h: Mapped[float] = mapped_column(Double)
+    markCount: Mapped[int] = mapped_column(Integer)
+    uniqueStudents: Mapped[int] = mapped_column(Integer)
+    activeStudents: Mapped[int] = mapped_column(Integer)
+    gridSize: Mapped[int] = mapped_column(Integer)
+    source: Mapped[HotspotSource] = mapped_column(hotspot_source_enum, server_default=text("'organic'"))
     createdAt: Mapped[datetime] = _ts()
 
 

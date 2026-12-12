@@ -19,6 +19,11 @@ enum TextStatus {
   failed
 }
 
+enum HotspotSource {
+  organic
+  curated
+}
+
 model Teacher {
   id           String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   name         String
@@ -62,6 +67,7 @@ model Slide {
   text        String?
   createdAt   DateTime @default(now()) @db.Timestamptz(3)
   marks       ConfusionMark[]
+  hotspots    Hotspot[]
 
   @@unique([lectureId, slideNumber])
 }
@@ -96,6 +102,30 @@ model ConfusionMark {
 
   @@index([slideId])
   @@index([participantId, slideId])
+}
+
+// A frozen copy of a hotspot, written when the teacher asks for an
+// explanation. Hotspots themselves are computed live from the marks; generated
+// content (Phase 3) attaches to this snapshot, so later marks can't change what
+// was explained. The bbox is normalised to [0, 1]; gridSize and activeStudents
+// record the inputs the detection used. A CHECK in the migration keeps the
+// bbox inside the slide.
+model Hotspot {
+  id             String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  slideId        String        @db.Uuid
+  slide          Slide         @relation(fields: [slideId], references: [id], onDelete: Cascade)
+  x              Float
+  y              Float
+  w              Float
+  h              Float
+  markCount      Int
+  uniqueStudents Int
+  activeStudents Int
+  gridSize       Int
+  source         HotspotSource @default(organic)
+  createdAt      DateTime      @default(now()) @db.Timestamptz(3)
+
+  @@index([slideId])
 }
 
 // Fixed-window rate limit counters, keyed like "login:ip:1.2.3.4".

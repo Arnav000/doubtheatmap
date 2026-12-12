@@ -25,6 +25,14 @@ export const env = {
     apiKey: required("CLOUDINARY_API_KEY"),
     apiSecret: required("CLOUDINARY_API_SECRET"),
   }),
+  /** The AI service, or null when it isn't configured (hotspots then show as unavailable). */
+  aiService: () => {
+    const url = process.env.AI_SERVICE_URL;
+    const secret = process.env.INTERNAL_SECRET;
+    return url && secret ? { url: url.replace(/\/+$/, ""), secret } : null;
+  },
+  /** Feature flag for every AI behaviour. Off by default; the heatmap works without it. */
+  aiExplainEnabled: () => process.env.AI_EXPLAIN_ENABLED === "true",
   uploadLimits: () => ({
     maxBytes: intOr("UPLOAD_MAX_BYTES", 20 * 1024 * 1024),
     maxPages: intOr("UPLOAD_MAX_PAGES", 150),

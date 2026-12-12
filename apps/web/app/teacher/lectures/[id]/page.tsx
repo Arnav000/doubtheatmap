@@ -3,6 +3,7 @@ import { headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 import { currentTeacherId } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { env } from "@/lib/env";
 import { isUuid } from "@/lib/paths";
 import { Card } from "@/components/ui";
 import { TextStatusBadge } from "@/components/TextStatusBadge";
@@ -71,6 +72,7 @@ async function LectureDetail({ params }: { params: Promise<{ id: string }> }) {
       {lecture.slides.length > 0 && (
         <LiveHeatmap
           lectureId={id}
+          explainEnabled={env.aiExplainEnabled()}
           slides={lecture.slides.map(({ slideNumber, imageUrl }) => ({ slideNumber, imageUrl }))}
         />
       )}

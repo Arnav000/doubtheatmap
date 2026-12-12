@@ -9,6 +9,7 @@ from tests.pdfs import make_pdf
 
 SETTINGS = Settings(
     database_url="unused",
+    internal_secret="unused",
     cloudinary=CloudinaryCredentials("c", "k", "s"),
     worker_enabled=False,
     worker_poll_seconds=0,
