@@ -8,7 +8,7 @@ it with a database migrated by Prisma and fails on any difference.
 import enum
 from datetime import datetime
 
-from sqlalchemy import DateTime, Enum, ForeignKey, Integer, String, Text, Uuid, text
+from sqlalchemy import Boolean, DateTime, Double, Enum, ForeignKey, Integer, String, Text, Uuid, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 UUID_DEFAULT = text("gen_random_uuid()")
@@ -88,6 +88,20 @@ class Participant(Base):
     lectureId: Mapped[str] = mapped_column(Uuid(as_uuid=False), ForeignKey("Lecture.id", ondelete="CASCADE"))
     createdAt: Mapped[datetime] = _ts()
     lastSeenAt: Mapped[datetime] = _ts()
+
+
+class ConfusionMark(Base):
+    __tablename__ = "ConfusionMark"
+
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, server_default=UUID_DEFAULT)
+    slideId: Mapped[str] = mapped_column(Uuid(as_uuid=False), ForeignKey("Slide.id", ondelete="CASCADE"))
+    participantId: Mapped[str] = mapped_column(
+        Uuid(as_uuid=False), ForeignKey("Participant.id", ondelete="CASCADE")
+    )
+    x: Mapped[float | None] = mapped_column(Double, nullable=True)
+    y: Mapped[float | None] = mapped_column(Double, nullable=True)
+    wholeSlide: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    createdAt: Mapped[datetime] = _ts()
 
 
 class RateLimitBucket(Base):

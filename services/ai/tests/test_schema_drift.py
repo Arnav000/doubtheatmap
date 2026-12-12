@@ -21,6 +21,10 @@ def kind(column_type: Any) -> str:
         return "uuid"
     if isinstance(column_type, sa.DateTime):
         return f"timestamp(tz={bool(column_type.timezone)})"
+    if isinstance(column_type, sa.Float):  # DOUBLE PRECISION
+        return "float"
+    if isinstance(column_type, sa.Boolean):
+        return "bool"
     if isinstance(column_type, sa.Integer):
         return "integer"
     if isinstance(column_type, sa.String):  # TEXT and VARCHAR both

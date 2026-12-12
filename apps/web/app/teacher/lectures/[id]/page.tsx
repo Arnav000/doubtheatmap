@@ -1,4 +1,5 @@
 import { Suspense } from "react";
+import { headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 import { currentTeacherId } from "@/lib/auth";
 import { db } from "@/lib/db";
@@ -6,6 +7,16 @@ import { isUuid } from "@/lib/paths";
 import { Card } from "@/components/ui";
 import { TextStatusBadge } from "@/components/TextStatusBadge";
 import { RefreshWhile } from "@/components/RefreshWhile";
+import { JoinQr } from "@/components/JoinQr";
+import { LiveHeatmap } from "@/components/LiveHeatmap";
+
+/** This site's origin as the browser reached it, for the join QR code. */
+async function requestOrigin(): Promise<string> {
+  const h = await headers();
+  const host = h.get("x-forwarded-host") ?? h.get("host") ?? "localhost:3000";
+  const proto = h.get("x-forwarded-proto") ?? (host.startsWith("localhost") ? "http" : "https");
+  return `${proto}://${host}`;
+}
 
 async function LectureDetail({ params }: { params: Promise<{ id: string }> }) {
   const teacherId = await currentTeacherId();
@@ -21,7 +32,6 @@ async function LectureDetail({ params }: { params: Promise<{ id: string }> }) {
       joinCode: true,
       textStatus: true,
       textError: true,
-      _count: { select: { participants: true } },
       slides: {
         orderBy: { slideNumber: "asc" },
         select: { id: true, slideNumber: true, imageUrl: true, text: true },
@@ -30,6 +40,7 @@ async function LectureDetail({ params }: { params: Promise<{ id: string }> }) {
   });
   if (!lecture) notFound();
 
+  const joinUrl = `${await requestOrigin()}/join?code=${lecture.joinCode}`;
   const extracting = lecture.textStatus === "pending" || lecture.textStatus === "running";
   return (
     <>
@@ -38,7 +49,7 @@ async function LectureDetail({ params }: { params: Promise<{ id: string }> }) {
         <div>
           <h1 className="text-2xl font-semibold text-ink">{lecture.name}</h1>
           <p className="mt-1 text-sm text-ink-muted">
-            {lecture.topic} · {lecture.slides.length} slides · {lecture._count.participants} joined
+            {lecture.topic} · {lecture.slides.length} slides
           </p>
           <div className="mt-3">
             <TextStatusBadge status={lecture.textStatus} />
@@ -47,11 +58,24 @@ async function LectureDetail({ params }: { params: Promise<{ id: string }> }) {
             <p className="mt-2 text-xs text-danger">{lecture.textError}</p>
           )}
         </div>
-        <Card className="px-6 py-4 text-center">
-          <p className="text-xs uppercase tracking-[0.2em] text-ink-muted">Join code</p>
-          <p className="mt-1 font-mono text-3xl tracking-[0.3em] text-accent">{lecture.joinCode}</p>
+        <Card className="flex items-center gap-5 px-5 py-4">
+          <JoinQr url={joinUrl} />
+          <div>
+            <p className="text-xs uppercase tracking-[0.2em] text-ink-muted">Join code</p>
+            <p className="mt-1 font-mono text-3xl tracking-[0.3em] text-accent">{lecture.joinCode}</p>
+            <p className="mt-1 text-xs text-ink-faint">Scan, or go to /join</p>
+          </div>
         </Card>
       </div>
+
+      {lecture.slides.length > 0 && (
+        <LiveHeatmap
+          lectureId={id}
+          slides={lecture.slides.map(({ slideNumber, imageUrl }) => ({ slideNumber, imageUrl }))}
+        />
+      )}
+
+      <h2 className="mb-3 text-xs font-medium uppercase tracking-[0.15em] text-ink-muted">Slides and their text</h2>
 
       <ul className="grid grid-cols-2 gap-4 sm:grid-cols-3">
         {lecture.slides.map((slide) => (

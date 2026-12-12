@@ -2,6 +2,7 @@ import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { normaliseJoinCode } from "@/lib/join-code";
+import { listMarks } from "@/lib/marks";
 import { currentParticipantId } from "@/lib/participant";
 import { SlideViewer } from "@/components/SlideViewer";
 
@@ -12,6 +13,7 @@ async function StudentLecture({ params }: { params: Promise<{ code: string }> })
     select: {
       id: true,
       name: true,
+      currentSlide: true,
       slides: { orderBy: { slideNumber: "asc" }, select: { id: true, slideNumber: true, imageUrl: true } },
     },
   });
@@ -21,7 +23,18 @@ async function StudentLecture({ params }: { params: Promise<{ code: string }> })
   const participantId = lecture ? await currentParticipantId(lecture.id) : null;
   if (!lecture || !participantId) redirect(`/join?code=${encodeURIComponent(code)}`);
 
-  return <SlideViewer lectureName={lecture.name} slides={lecture.slides} />;
+  // Restored from the server on every load, so a reload shows what was saved.
+  const marks = await listMarks(db, participantId);
+
+  return (
+    <SlideViewer
+      code={code}
+      lectureName={lecture.name}
+      slides={lecture.slides}
+      initialMarks={marks}
+      initialLiveSlide={lecture.currentSlide}
+    />
+  );
 }
 
 export default function StudentLecturePage({ params }: PageProps<"/l/[code]">) {

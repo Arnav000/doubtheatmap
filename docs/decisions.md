@@ -50,3 +50,26 @@ The Next.js docs warn that a matcher change can silently remove proxy coverage. 
 **D-012: Two v1 features were deliberately left out.**
 - **`LectureInsight` (v1's whole-lecture AI summary):** the v2 pipeline (Phase 3) replaces it with per-hotspot explanations.
 - **`semester` and `year`:** v1 collected them but never used them.
+
+## Phase 1
+
+**D-013: Marks are stored as raw points, not grid cells.**
+Each mark keeps its normalised `(x, y)`. The grid is built when the heatmap is read, so the grid size is a query parameter (8, 12 or 16 today), and Phase 2 can tune it, or cluster without a grid, with no migration and no loss of data.
+- Cells count **unique students**, not taps. One student's three taps in one spot count once, which is also how Phase 2's hotspot threshold is defined.
+- A `CHECK` constraint in the migration enforces the shape: a region mark has a point in [0, 1]; a whole-slide mark has none. Prisma can't express it, so it's added by hand in the SQL.
+
+**D-014: Live mode uses polling, not SSE or websockets.**
+Students poll `/api/l/[code]/live` every 2 seconds and send the last ETag, so an unchanged answer is a bodiless 304.
+- Vercel functions have execution time limits, so long-lived SSE or websocket connections would need another service (Pusher, Ably, or a separate server). Polling needs nothing new.
+- The poll isn't rate limited, because the limiter writes to Postgres on every call. It updates `lastSeenAt` at most once a minute, which gives the teacher an "active now" count.
+- A 2-second delay is fine for following slides.
+- **What would trigger an upgrade:** classes large enough that the polls cost real money or database load (about 300 students is roughly 150 requests a second), or a feature that needs sub-second updates. The next step would be a managed pub/sub service, with polling kept as the fallback.
+
+**D-015: The 3-mark cap is enforced with a row lock, not check-then-insert.**
+Adding a mark locks the student's `Participant` row (`SELECT … FOR UPDATE`), then counts and inserts in the same transaction. Without the lock, two quick taps can both see 2 marks and both insert. CI runs a test that fires 8 simultaneous taps and expects exactly 3 marks.
+
+**D-016: "The whole slide is confusing" is a separate toggle, not one of the 3 marks.**
+Each student gets at most one whole-slide mark per slide, and it doesn't use up a region mark. A student who is lost on the whole slide can still point at the worst part. Whole-slide marks are counted separately and are left out of the grid, because they have no position.
+
+**D-017: Mark rules live in plain functions that take ids, not cookies.**
+`lib/marks.ts` and `lib/heatmap-data.ts` take the database client and the caller's ids as arguments. Route handlers resolve the ids from signed cookies and call them. This keeps the ownership and cap rules testable against a real database in CI without faking Next.js request context.

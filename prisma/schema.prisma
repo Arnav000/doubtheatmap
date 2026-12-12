@@ -61,6 +61,7 @@ model Slide {
   imageUrl    String
   text        String?
   createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  marks       ConfusionMark[]
 
   @@unique([lectureId, slideNumber])
 }
@@ -73,8 +74,28 @@ model Participant {
   lecture    Lecture  @relation(fields: [lectureId], references: [id], onDelete: Cascade)
   createdAt  DateTime @default(now()) @db.Timestamptz(3)
   lastSeenAt DateTime @default(now()) @db.Timestamptz(3)
+  marks      ConfusionMark[]
 
   @@index([lectureId])
+}
+
+// A student's tap on a confusing spot, as a raw point normalised to [0, 1].
+// Points are binned into a grid at query time, so the grid size can change
+// without a migration (D-013). A whole-slide mark has no point.
+// The migration adds a CHECK constraint that enforces this shape.
+model ConfusionMark {
+  id            String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  slideId       String      @db.Uuid
+  slide         Slide       @relation(fields: [slideId], references: [id], onDelete: Cascade)
+  participantId String      @db.Uuid
+  participant   Participant @relation(fields: [participantId], references: [id], onDelete: Cascade)
+  x             Float?
+  y             Float?
+  wholeSlide    Boolean     @default(false)
+  createdAt     DateTime    @default(now()) @db.Timestamptz(3)
+
+  @@index([slideId])
+  @@index([participantId, slideId])
 }
 
 // Fixed-window rate limit counters, keyed like "login:ip:1.2.3.4".
