@@ -4,11 +4,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { ErrorText, Field, PrimaryButton, postJson } from "@/components/ui";
-
-/** Only same-site relative paths, so `?next=` can't redirect off-site. */
-function safeNext(next: string | null): string {
-  return next && next.startsWith("/") && !next.startsWith("//") ? next : "/teacher";
-}
+import { safeNextPath } from "@/lib/paths";
 
 export function AuthForm({ mode }: { mode: "login" | "signup" }) {
   const router = useRouter();
@@ -23,7 +19,7 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
     setError("");
     try {
       await postJson(`/api/auth/${mode}`, Object.fromEntries(form));
-      router.replace(safeNext(searchParams.get("next")));
+      router.replace(safeNextPath(searchParams.get("next")));
       router.refresh();
     } catch (err) {
       setError((err as Error).message);

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { JOIN_CODE_ALPHABET, JOIN_CODE_LENGTH, generateJoinCode, normaliseJoinCode } from "@/lib/join-code";
 import { windowStart } from "@/lib/rate-limit-window";
+import { isUuid, safeNextPath } from "@/lib/paths";
 import { rejectAsset, teacherUploadPrefix } from "@/lib/upload";
 
 describe("join codes", () => {
@@ -60,5 +61,30 @@ describe("upload rules", () => {
   it("scopes uploads to the teacher", () => {
     expect(teacherUploadPrefix("t-1")).toBe("doubtheatmap/t-1/");
     expect("doubtheatmap/t-10/x".startsWith(teacherUploadPrefix("t-1"))).toBe(false);
+  });
+});
+
+describe("post-login redirect", () => {
+  it.each([
+    ["/teacher/lectures/abc", "/teacher/lectures/abc"],
+    ["/teacher?x=1", "/teacher?x=1"],
+    ["//evil.com", "/teacher"],
+    ["/\\evil.com", "/teacher"],
+    ["https://evil.com", "/teacher"],
+    ["javascript:alert(1)", "/teacher"],
+    ["teacher", "/teacher"],
+    ["/\tevil", "/teacher"],
+    ["", "/teacher"],
+    [null, "/teacher"],
+  ])("%s -> %s", (next, expected) => {
+    expect(safeNextPath(next)).toBe(expected);
+  });
+});
+
+describe("uuid check", () => {
+  it("accepts Postgres UUIDs and rejects anything else", () => {
+    expect(isUuid("2c9c4879-ef9c-47a4-af51-3907a0d3a9ed")).toBe(true);
+    expect(isUuid("not-a-uuid")).toBe(false);
+    expect(isUuid("2c9c4879-ef9c-47a4-af51-3907a0d3a9ed' OR 1=1")).toBe(false);
   });
 });

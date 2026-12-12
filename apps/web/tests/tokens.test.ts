@@ -1,7 +1,10 @@
+import { randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { signParticipant, signSession, verifyParticipant, verifySession } from "@/lib/tokens";
 
-const SECRET = "test-secret-that-is-long-enough-for-hs256";
+// Generated per run so no key-shaped literal sits in the repo.
+const SECRET = randomBytes(32).toString("base64url");
+const OTHER_SECRET = randomBytes(32).toString("base64url");
 
 describe("session tokens", () => {
   it("round-trips the teacher id", async () => {
@@ -10,7 +13,7 @@ describe("session tokens", () => {
   });
 
   it("rejects a token signed with another secret", async () => {
-    const token = await signSession({ teacherId: "t-1" }, "a-different-secret-also-long-enough");
+    const token = await signSession({ teacherId: "t-1" }, OTHER_SECRET);
     expect(await verifySession(token, SECRET)).toBeNull();
   });
 

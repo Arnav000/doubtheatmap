@@ -2,6 +2,7 @@ import { Suspense } from "react";
 import { notFound, redirect } from "next/navigation";
 import { currentTeacherId } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { isUuid } from "@/lib/paths";
 import { Card } from "@/components/ui";
 import { TextStatusBadge } from "@/components/TextStatusBadge";
 import { RefreshWhile } from "@/components/RefreshWhile";
@@ -10,6 +11,7 @@ async function LectureDetail({ params }: { params: Promise<{ id: string }> }) {
   const teacherId = await currentTeacherId();
   if (!teacherId) redirect("/login");
   const { id } = await params;
+  if (!isUuid(id)) notFound();
 
   const lecture = await db.lecture.findFirst({
     where: { id, teacherId },

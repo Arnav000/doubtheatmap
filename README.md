@@ -17,6 +17,8 @@ Students mark the parts of each lecture slide that confused them. The teacher se
 - **Slide text:** the AI service reads each page's text in the background, and the lecture page shows its progress.
 - **Students:** join with the code, get an anonymous server-issued ID, and browse the slides.
 
+> **Not yet verified end to end:** the real Cloudinary path, which runs upload → page images → the worker downloading the PDF → slide text filled in. It is covered by unit tests, and the worker is tested against a real migrated Postgres with a fake download, but it hasn't run against a live Cloudinary account yet.
+
 ## Layout
 
 ```

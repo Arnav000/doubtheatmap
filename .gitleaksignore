@@ -1,0 +1,2 @@
+# Test-only HS256 key in the first commit (since replaced by a runtime-generated key).
+9d4dc5d467040d743e4597932a9462f1bcbef6a9:apps/web/tests/tokens.test.ts:generic-api-key:4
