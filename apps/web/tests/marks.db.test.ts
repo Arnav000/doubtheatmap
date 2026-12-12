@@ -135,6 +135,16 @@ describe.skipIf(!url)("confusion marks (database)", () => {
       db.$executeRaw`INSERT INTO "ConfusionMark" ("slideId", "participantId", "wholeSlide", "x", "y")
                      VALUES (${f.slideIds[0]}::uuid, ${f.alice}::uuid, true, 0.5, 0.5)`,
     ).rejects.toThrow();
+    // A region mark must have both coordinates.
+    await expect(
+      db.$executeRaw`INSERT INTO "ConfusionMark" ("slideId", "participantId")
+                     VALUES (${f.slideIds[0]}::uuid, ${f.alice}::uuid)`,
+    ).rejects.toThrow();
+    await expect(
+      db.$executeRaw`INSERT INTO "ConfusionMark" ("slideId", "participantId", "x")
+                     VALUES (${f.slideIds[0]}::uuid, ${f.alice}::uuid, 0.5)`,
+    ).rejects.toThrow();
+    expect(await db.confusionMark.count()).toBe(0);
   });
 
   it("builds the teacher's heatmap from unique students", async () => {
