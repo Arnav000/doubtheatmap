@@ -1,10 +1,57 @@
 # DoubtHeatmap
 
-Students mark the parts of each lecture slide that confused them. The teacher sees a heatmap of the class. In later phases, a vision model drafts explanations for the worst hotspots. The teacher reviews each draft before any student sees it, and every result is measured.
+In a lecture, most students who are lost say nothing. The teacher finds out at the exam. DoubtHeatmap lets students tap the part of a slide that confused them, as the lecture runs. The teacher sees a heatmap of the class. For the worst hotspots, a vision model drafts an explanation and a short quiz. The teacher reviews each draft, and students see only what the teacher approves. Every part of this is measured: an offline evaluation of the model's output, and a randomised classroom pilot of whether the explanations help.
 
-> **Status:** Phase 6 (student experience and pilot) of 8. See [`docs/SPEC.md`](docs/SPEC.md) for the plan and [`docs/decisions.md`](docs/decisions.md) for why things are built the way they are.
+<!-- GIF: to record. Add a ~20 second screen capture here (teacher heatmap, Explain, approve, student view), then link the file. Do not link it until it exists in the repo. -->
+GIF: to record.
 
-## What works today (Phases 0 to 6)
+> **Status:** Phase 7 (analytics, hardening and write-up) of 8. See [`docs/SPEC.md`](docs/SPEC.md) for the plan and [`docs/decisions.md`](docs/decisions.md) for why things are built the way they are.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    B[Browser]
+    CL[(Cloudinary<br/>PDFs and slide images)]
+    subgraph WEB[apps/web: Next.js and Prisma]
+        W[auth, marks, heatmap,<br/>teacher review, student view,<br/>pilot dashboard]
+    end
+    PG[(Postgres)]
+    subgraph AI[services/ai: FastAPI]
+        API[internal API<br/>hotspot detection]
+        GW[generation worker thread<br/>context bundle, validation,<br/>one repair retry]
+        TW[text-extraction worker]
+    end
+    M[Model provider<br/>Claude or Gemini]
+
+    B -->|pages and API routes| W
+    B -->|signed direct PDF upload| CL
+    W -->|Prisma| PG
+    W -->|signs upload, re-checks file| CL
+    W -->|internal HTTP<br/>X-Internal-Secret, X-Request-Id| API
+    API --> PG
+    API -->|queues job| PG
+    PG -->|FOR UPDATE SKIP LOCKED| GW
+    PG --> TW
+    GW -->|image crop and slide text| M
+    GW --> CL
+    TW -->|signed download| CL
+```
+
+The browser never talks to the AI service. Next.js checks the session and ownership, then calls it with a shared secret and a fresh request id. The job queue is a table in Postgres, so there is no broker to run.
+
+## How the pipeline works
+
+1. Students mark spots on slides. A server-issued anonymous ID identifies each student, and each slide takes at most 3 marks per student.
+2. The AI service turns marks into a grid of unique students per cell and finds clusters of cells that at least `max(3, 15% of active students)` marked. These are the hotspots.
+3. The teacher clicks Explain on a hotspot. The service recomputes that hotspot itself (the browser sends only grid cells), freezes it as a snapshot and queues a generation job in one transaction. Nothing is generated unless a teacher asks.
+4. The worker claims the job, crops the region (with 10% padding) and builds a context bundle for the configured mode: the crop only, the crop and the whole slide, or those plus the neighbouring slides' text. Slide text goes into the prompt as data.
+5. The model is called with a versioned prompt (`services/ai/prompts/explain_v1.md`). The reply is checked against the JSON schema, then by Pydantic (at most 120 words, exactly 2 quiz items, and so on). If it fails, there is one repair attempt. Refusals and output still invalid after repair are stored as failed drafts, with the raw output.
+6. The result is a draft: what the region shows, the likely confusion, an explanation and a 2-question quiz. Every call's tokens, cost and latency are recorded, and spend is capped per lecture. Identical requests reuse the earlier job.
+7. The teacher approves, edits then approves, rejects or regenerates. Every action is logged, with the edit distance from the model's text.
+8. Students see an approved explanation as a "?" on its region.
+
+## Features
 
 - **Teacher accounts:** sign up, log in and log out.
   - Passwords are hashed with bcrypt.
@@ -20,37 +67,89 @@ Students mark the parts of each lecture slide that confused them. The teacher se
   - A tap shows as "saving" until the server confirms it, and marks are restored on reload.
 - **Live mode:** the teacher presents from the lecture page and students' screens follow along. Outside live mode, students browse at their own pace.
 - **Teacher heatmap:** a density overlay on each slide (unique students per grid cell, grid size adjustable), a bar chart of confused students per slide, and an active-student count. It refreshes every 3 seconds.
-- **Hotspots:** the AI service finds clusters of grid cells that at least `max(3, 15% of active students)` marked, and the teacher sees them as numbered boxes on the slide.
-  - Each hotspot shows its unique students and marks, including students who marked the whole slide.
-  - If the AI service is down, the heatmap keeps working and the hotspot panel says so.
-- **Explanation drafts** (with `AI_EXPLAIN_ENABLED=true`): "Explain this" freezes a hotspot and queues a job. A worker crops the region, calls the configured vision model (Claude or Gemini) and stores a draft: what the region shows, the likely confusion, an explanation of at most 120 words, and a 2-question quiz.
-  - Drafts are shown only to the teacher. Students see an explanation only after the teacher approves it (in a study, also after the teacher adds a check question; below).
-  - Output is validated strictly, with one repair attempt. Refusals and invalid output are stored as failed drafts, with the raw output.
-  - Identical requests reuse the earlier job instead of calling the model again.
-  - Every call's tokens, cost and latency are recorded. Spend is capped per lecture ($2 by default), and the teacher sees it against the cap.
-- **Teacher review:** one panel per hotspot, showing the crop the model saw, the draft, the quiz and the model's confidence. Drafts the model flagged for attention are highlighted.
-  - **Approve, edit then approve, reject** (with a reason), or **regenerate**. Earlier attempts stay available under the newest.
-  - Every action is logged. Edits store the model's text, the final text and a normalised edit distance.
-  - A summary card shows hotspots, drafts generated, approved, rejected, approval rate, mean edit distance and AI cost.
-- **Students see approved explanations** (with `AI_EXPLAIN_ENABLED=true`): once the teacher approves an explanation, students see a "?" on that region. Tapping it shows the explanation, then the teacher's own check question if they wrote one (required in a study), then the AI's two questions (one answer each, with the right answer shown afterwards), a "did this help?" vote and an "I'm still confused" button.
-- **Randomised pilot:** the teacher can run a lecture as a study. Then, for each student and region, a hash of the two ids puts the student in the explanation group or a questions-only group, so the effect of the explanations can be measured. The server decides what each group is sent, the teacher's question is always answered first, and what students saw is frozen while the study runs. `python -m eval.pilot` reports the difference in accuracy on the teacher's question with a cluster-bootstrap 95% interval over students. Protocol and consent text: [`docs/pilot_protocol.md`](docs/pilot_protocol.md). **No pilot has run yet.**
-- **Offline evaluation tooling** (`services/ai/eval/`): freeze a set of real hotspots, run each condition (context mode × model) through the production pipeline, label the outputs blind, grade them with an LLM judge, and report rates with 95% Wilson intervals, paired McNemar tests and judge–human agreement (Cohen's κ). The plan and hypotheses were committed before any run: [`docs/eval_plan.md`](docs/eval_plan.md). **No results yet:** the eval set, the paid runs and the labelling are still to do.
+- **Hotspots:** shown as numbered boxes on the slide, with their unique students and marks (including students who marked the whole slide). If the AI service is down, the heatmap keeps working and the hotspot panel says so.
+- **Explanation drafts** (with `AI_EXPLAIN_ENABLED=true`): described in the pipeline above. Drafts are shown only to the teacher until approved.
+- **Teacher review:** one panel per hotspot, showing the crop the model saw, the draft, the quiz and the model's confidence. Drafts the model flagged for attention are highlighted. Earlier attempts stay available under the newest. A summary card shows hotspots, drafts generated, approved, rejected, approval rate, mean edit distance and AI cost.
+- **Students see approved explanations:** tapping the "?" shows the explanation, then the teacher's own check question if they wrote one (required in a study), then the AI's two questions, a "did this help?" vote and an "I'm still confused" button.
+- **Randomised pilot:** the teacher can run a lecture as a study. For each student and region, a hash of the two ids puts the student in the explanation group or a questions-only group. The server decides what each group is sent, the teacher's question is always answered first, and what students saw is frozen while the study runs. Protocol and consent text: [`docs/pilot_protocol.md`](docs/pilot_protocol.md).
+- **Pilot dashboard** (`/teacher/lectures/<id>/dashboard`): hotspots, generation success rate, approval rate, edit distance, rejection reasons, views and helpful rate, "still confused" rate, treatment against control with a 95% interval, AI cost, and p50/p95 latency. It has an anonymous CSV export (students are numbered afresh in each export, with no participant ids or times). It uses the same code as the pilot report (D-050).
+- **Structured logs:** one JSON object per line in both services. Next.js sends an `X-Request-Id` on each call to FastAPI, and every log line of that request carries it. Generation is traced by job, hotspot and explanation ids (D-049).
+- **Offline evaluation tooling** (`services/ai/eval/`): freeze a set of real hotspots, run each condition (context mode and model) through the production pipeline, label the outputs blind, grade them with an LLM judge, and report rates with 95% Wilson intervals, paired McNemar tests and judge–human agreement (Cohen's κ). The plan and hypotheses were committed before any run: [`docs/eval_plan.md`](docs/eval_plan.md).
 
-> **Not yet verified against a real model:** generation runs end to end locally with a fake model (and the UI was checked that way), and both provider adapters are tested against fake SDK clients. No call to a real Claude or Gemini API has been made yet.
+> **Not yet verified against a real model:** generation runs end to end locally and in the end-to-end test with a fake model, and both provider adapters are tested against fake SDK clients. No call to a real Claude or Gemini API has been made yet.
 
-> **Not yet verified end to end:** the real Cloudinary path, which runs upload → page images → the worker downloading the PDF → slide text filled in. It is covered by unit tests, and the worker is tested against a real migrated Postgres with a fake download, but it hasn't run against a live Cloudinary account yet.
+> **Not yet verified end to end:** the real Cloudinary path (upload, page images, the worker downloading the PDF, slide text filled in). It is covered by unit tests, and the worker is tested against a real migrated Postgres with a fake download, but it hasn't run against a live Cloudinary account yet.
+
+## Results
+
+None of these has been run yet. Each section gives the command that will produce it. No number below is a result.
+
+### Ablation: context mode (conditions 1 to 3)
+
+Not run yet. Run `python -m eval.report` after steps 1 to 5 under "Offline evaluation" below. Conditions are defined in [`docs/eval_plan.md`](docs/eval_plan.md).
+
+| Condition | Context mode | Correct (k/n, 95% Wilson) | Generation failures |
+|---|---|---|---|
+| 1 | `crop_only` | not run yet | not run yet |
+| 2 | `crop_full` | not run yet | not run yet |
+| 3 | `crop_full_neighbours` | not run yet | not run yet |
+
+Tests: exact McNemar, paired by hotspot, raw and Holm-adjusted p-values.
+
+### Model comparison (conditions 3 to 5)
+
+Not run yet. Same command. The comparison uses `crop_full_neighbours`, fixed in advance.
+
+| Condition | Model | Correct (k/n, 95% Wilson) | Mean cost per item | Mean latency |
+|---|---|---|---|---|
+| 3 | default model | not run yet | not run yet | not run yet |
+| 4 | second model | not run yet | not run yet | not run yet |
+| 5 | third model (open-weights) | not run yet | not run yet | not run yet |
+
+### Judge–human agreement (Cohen's κ)
+
+Not run yet. Needs the blinded human labels and `python -m eval.judge` (steps 3 and 4 below), then `python -m eval.report`.
+
+### Pilot: treatment against control
+
+Not run yet. After the lectures have run as a study, from `services/ai`:
+
+```
+python -m eval.pilot --lectures <id> [<id> ...]
+```
+
+It writes `eval/results/pilot_<ids>/report.md`: the difference in accuracy on the teacher's transfer question, with a cluster-bootstrap 95% interval over students.
+
+### Cost per lecture
+
+Not run yet. Each lecture's recorded AI cost is on its pilot dashboard (`/teacher/lectures/<id>/dashboard`) and in the review summary card. The offline report gives mean cost per item per condition.
+
+## Limitations
+
+- **Sample size.** The eval set is about 40 hotspots, so one item is about 2.5 points. The pilot will have 2 to 3 lectures and is probably underpowered. A null result will be reported as one.
+- **One institution.** The pilot students come from one university, a few courses and a few teachers. The results may not carry over.
+- **Self-reported "still confused".** It is a button students choose to press. It is not a measure of understanding, which is why accuracy on the teacher's check question is the primary outcome.
+- **Curated against organic hotspots.** Some eval hotspots are boxes drawn by hand, not places real students got stuck. Each item records its source, and the report will give the mix.
+- **Residual answer leakage.** The AI quiz rationales restate the explanation, so they would leak the treatment into control answers. The server therefore locks the AI's questions until the teacher's transfer question is answered (D-046). The leakage still affects the AI-question accuracy, so that is a secondary outcome, and a student who sees a rationale after answering can carry it to later questions.
+- **Students enter the pilot data only when they open a marker.** The "?" looks the same in both groups (D-046), but a student who never opens it contributes no answers. Open and answer counts are reported per group, so a gap would show.
+- **One labeller.** Arnav labelled the eval items and also built the system. Blinding reduces the bias but does not remove it. Details in the eval plan.
 
 ## Layout
 
 ```
-apps/web/       Next.js 16 (App Router): UI, auth, upload, lectures. Prisma 7.
+apps/web/       Next.js 16 (App Router): UI, auth, upload, lectures, review, dashboard. Prisma 7.
 services/ai/    FastAPI + SQLAlchemy: text-extraction and generation workers, hotspot detection,
                 versioned prompts (services/ai/prompts/), internal API.
 services/ai/eval/  The offline evaluation CLI and the pilot analysis. Results go in services/ai/eval/results/.
 prisma/         schema.prisma + migrations: the only source of truth for the database.
-docs/           SPEC.md (phase plan), decisions.md (design decisions), eval_plan.md (pre-registration).
+docs/           SPEC.md (phase plan), decisions.md (design decisions), eval_plan.md (pre-registration),
+                pilot_protocol.md.
 .github/        CI: lint, types, tests, build, schema-drift check, secret scan.
 ```
+
+## Demo
+
+Demo teacher account: not available yet. There is no deployment. A link and a throwaway login will go here once one exists.
 
 ## Run it locally
 
@@ -96,6 +195,22 @@ TEST_DATABASE_URL=postgresql://... pytest
 
 CI runs all of the above against real Postgres databases that Prisma has migrated, including a race test that eight simultaneous taps still respect the 3-mark cap, the hotspot rules (diagonal merging, the exact threshold boundary, whole-slide marks), and the generation pipeline with a fake model (repair, refusals, retries with backoff, crash recovery, caching, the cost cap). It also runs a `gitleaks` secret scan.
 
+### End-to-end test
+
+One Playwright test walks the whole path with the AI provider faked: teacher uploads, student joins and marks, hotspot appears, teacher explains and approves, student sees the explanation. From `apps/web`:
+
+```bash
+npm run build
+npx playwright test
+```
+
+It needs two environment variables:
+
+- `E2E_DATABASE_URL`: a migrated Postgres. It must allow several connections, so not the single-connection `prisma dev` database.
+- `E2E_PYTHON`: the path to the AI service's Python interpreter.
+
+The test starts three servers itself: the built app on :3100, the AI service with a fake model on :8100 (`services/ai/tests/e2e_server.py`), and a fake Cloudinary on :4010 (`apps/web/e2e/fake-cloudinary.mjs`, HTTPS with a throwaway self-signed certificate).
+
 ## Offline evaluation
 
 Run from `services/ai`, with `DATABASE_URL` and the providers' API keys set. Every paid command prints a cost estimate and stops at `--max-cost` (default $5 per command). Re-running a command resumes it.
@@ -139,4 +254,4 @@ v1 was built with [ARIHANTJAIN2006](https://github.com/ARIHANTJAIN2006), in `Cla
 
 ## What I learned
 
-_To be written._
+_To be written by Arnav._
