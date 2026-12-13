@@ -1,13 +1,13 @@
 # Deploying DoubtHeatmap
 
-Two accounts: Vercel (the web app, the AI service and Blob storage) and Neon (Postgres), plus a model API key. Everything runs on free plans; the only spend is the model. Why this setup: D-053 in [`decisions.md`](decisions.md).
+One account: Vercel runs the web app, the AI service and Blob storage, and the Postgres database is Neon, created from Vercel's Marketplace, so there is no separate sign-up or bill. Plus a model API key. Everything runs on free plans; the only spend is the model. Why this setup: D-053 in [`decisions.md`](decisions.md).
 
 ## The choices
 
 | Piece | Pick | Why |
 |---|---|---|
 | Region | Singapore: Neon `aws-ap-southeast-1`, Vercel `sin1` | The students are in India. Every page load makes several database queries and an AI-service call, so everything sits together in the closest region both offer. |
-| Neon | Free plan, Postgres 17, one project | Postgres 17 is what CI tests against. Nothing polls the database, so it scales to zero between lectures. |
+| Neon (from Vercel's Marketplace) | Free plan, Postgres 17, one database | Postgres 17 is what CI tests against. Nothing polls the database, so it scales to zero between lectures. |
 | Vercel, web | Hobby project, root directory `apps/web` | `apps/web/vercel.json` pins the functions to `sin1`. |
 | Vercel, AI service | Hobby project, root directory `services/ai` | `services/ai/vercel.json` pins `sin1` and lets requests run 300 s (slide preparation, generation). Vercel finds the FastAPI app in `app/main.py` itself. |
 | Vercel Blob | One public store in `sin1`, connected to both projects with a read-write token | The uploaded PDFs and the slide JPEGs. Stores default to Washington (`iad1`), and preparing a deck writes one file per page from Singapore. |
@@ -26,13 +26,13 @@ Neon gives each database two URLs: a pooled one (host contains `-pooler`) and a 
 
 ## Setup, in order
 
-### 1. Neon
+### 1. The database (Neon, inside Vercel)
 
-1. Create a project `doubtheatmap`: Postgres 17, region AWS Asia Pacific (Singapore).
-2. Copy both connection strings, the pooled one and the direct one.
+1. In the Vercel dashboard: **Storage → Create Database → Neon**. Free plan, region Singapore, name `doubtheatmap`. Vercel creates the Neon account for you.
+2. Don't connect it to a project yet (the projects come in steps 4 and 5). Open the database and copy both connection strings from its page: `DATABASE_URL` (pooled, host contains `-pooler`) and `DATABASE_URL_UNPOOLED` (direct).
 3. From `apps/web` on your machine, create the tables with the direct URL:
    ```
-   DATABASE_URL="<direct url>" npx prisma migrate deploy
+   DATABASE_URL="<DATABASE_URL_UNPOOLED value>" npx prisma migrate deploy
    ```
    Run this again whenever a commit adds a migration. Do it before that commit deploys. It's kept out of the build so that preview deploys never migrate production.
 
@@ -63,7 +63,7 @@ Before the first real call, do the two checks in D-026 and D-027:
 
 1. **Add New → Project**, import the repo. Set **Root Directory** to `services/ai`. Vercel detects FastAPI.
 2. Environment variables (Production):
-   - `DATABASE_URL`: the **pooled** Neon URL.
+   - `DATABASE_URL`: the **pooled** Neon URL. (Or connect the database to the project from its Storage tab, which sets `DATABASE_URL` to the pooled URL itself.)
    - `INTERNAL_SECRET`.
    - `AI_PROVIDER`: `gemini`. `AI_MODEL`: `gemini-3.5-flash-lite`. `AI_COST_CAP_USD`: `2.00`.
    - `GEMINI_API_KEY`.
@@ -86,7 +86,7 @@ Before the first real call, do the two checks in D-026 and D-027:
    npx vercel storage status doubtheatmap
    ```
 5. Environment variables (Production):
-   - `DATABASE_URL`: the **pooled** Neon URL.
+   - `DATABASE_URL`: the **pooled** Neon URL. (Or connect the database to the project from its Storage tab, which sets `DATABASE_URL` to the pooled URL itself.)
    - `SESSION_SECRET` and `PARTICIPANT_SECRET`.
    - `AI_SERVICE_URL`: `https://<ai project>.vercel.app`.
    - `INTERNAL_SECRET`.
