@@ -98,3 +98,59 @@ The overlay leaves whole-slide marks out (D-016), but hotspots include them, so 
 **D-023: `AI_EXPLAIN_ENABLED` gates the Explain buttons and the snapshot route, not the hotspot boxes.**
 Hotspot detection is counting, not AI, so the boxes show with the flag off. Snapshots exist only to feed generation, so with the flag off the buttons are hidden and the route returns 404. In Phase 2 a snapshot is all "Explain this" does, and the confirmation says explanations aren't generated yet.
 
+
+## Phase 3
+
+**D-024: Generation is a database queue with one worker thread, like text extraction.**
+"Explain this" freezes the hotspot (D-021) and inserts a `GenerationJob`. A second thread in the AI service claims jobs with `FOR UPDATE SKIP LOCKED`. There's no broker to run, and the job's state is visible in SQL.
+- The Phase 2 snapshot route is gone: `POST /explanations` now freezes the hotspot and queues the job in one transaction. The flag (D-023) gates it the same way.
+- A job ends `done`, `failed` or requeued, never left `running`.
+- Rate limits, timeouts and 5xx errors are requeued with backoff (15 s, 30 s, 60 s...) up to `GENERATION_MAX_ATTEMPTS`.
+- A refusal, an answer cut off at the token limit, or output that still breaks the rules after repair fails the job at once. The raw output and the error are stored on a `failed` Explanation.
+- A worker that dies mid-job leaves a stale lock. The job is reclaimed only while it has attempts left, so a crash loop can't re-bill forever.
+- Once a model call has returned, nothing is retried: every later outcome is recorded with its tokens, so the cost cap sees all spend.
+- Lock staleness is 900 s, above the slowest possible call (a 180 s SDK timeout × 3 tries).
+
+**D-025: The cache key is a hash of everything the model is asked, scoped to the lecture.**
+The key is sha256 over: the lecture id, the slide image's bytes, the bbox, the context mode, the slide texts that mode sends, the prompt version and the exact model. The prompt version pins `max_tokens`, effort and temperature.
+- A partial unique index (`WHERE status <> 'failed'`) means a failed job never blocks asking again.
+- A cache hit returns the existing job and writes no new hotspot snapshot. The draft keeps the student counts from when it was first asked for.
+- Student counts are left out of the key on purpose: a hotspot that grew from 5 to 6 students is the same question.
+- The lecture id is in the key so two lectures taught from the same deck never share drafts, or each other's ids.
+
+**D-026: Spend is capped per lecture ($2 by default) and counts every call.**
+Spend is the sum of `costUsd` over all the lecture's Explanations, failed ones and repair attempts included. It's checked when a teacher asks (409 if reached) and again before each job's model call.
+- The worker is one thread, so jobs run one at a time. The cap can be overshot by at most the job in flight (two calls with a repair). A test pins this.
+- Cost comes from `app/pricing.py`, dated 2026-12-13. An unknown model is refused at startup, because its spend couldn't be counted. Batch and cache discounts aren't modelled, so recorded cost is an upper bound.
+- The Gemini prices come from third-party trackers, because Google's page was unreachable when they were written. Check them before the pilot.
+
+**D-027: The model is configured, never defaulted, and Claude runs without `temperature`.**
+`AI_PROVIDER` (`claude` or `gemini`) and `AI_MODEL` (an exact, pinned id) are both required for generation to be on. `.env.example` suggests `gemini-3.5-flash-lite`, the model v1 used, with `claude-opus-5-5` as the alternative.
+- The spec asks for temperature 0.2. Current Claude models reject sampling parameters (400), so 0.2 applies to Gemini only.
+- Claude's thinking can't be switched off on these models, so effort is pinned (`medium`) instead.
+- Both providers use the official SDKs (`anthropic`, `google-genai`) and structured JSON output.
+
+**D-028: Claude calls use server-side refusal fallbacks.**
+On the Claude models that support it, a request a safety classifier declines is retried on a fallback model by the API (`fallbacks: "default"`). `response.model` records which model answered, and cost is priced at that model.
+- For the Phase 5 comparison, where a silent model swap would mix results, the adapter has a switch to turn fallbacks off.
+
+**D-029: Output is validated strictly after the call, with one repair attempt.**
+The JSON schema sent to the provider only fixes the shape: types, required keys, no extras. Pydantic then enforces the rules a schema can't express well:
+- at most 120 words in the explanation (words are runs of non-space characters, defined in one place);
+- exactly 2 quiz items;
+- 4 options each, all different after ignoring case and spacing;
+- `answer_index` between 0 and 3.
+
+If the output breaks a rule, the model sees its own output and the list of problems, once. The database repeats the critical rules as CHECK constraints.
+
+**D-030: Prompts are files, immutable once used, and slide text is data.**
+`services/ai/prompts/explain_v1.md` holds the system and user prompts. A test pins each used prompt's sha256, so changing the wording means adding `explain_v2`. The prompts sit inside the service so they ship with it.
+- Slide text, neighbour text and the lecture name go inside tags the system prompt calls data. A closing tag inside the material is broken up (`</ slide_text>`), so slide content can't end its block and pose as instructions.
+- Placeholders are filled in one pass, so `{{...}}` inside slide text is never expanded.
+- No student data goes in a prompt: only counts.
+
+**D-031: Images are cropped with PyMuPDF, not Pillow.**
+The crop is the bbox plus 10% padding on each side, clamped to the slide. It's rendered at native resolution and scaled down to at most 1024 px, never up. Every image is re-encoded as JPEG, which both providers accept, whatever the slide was stored as.
+- PyMuPDF was already a dependency (text extraction), so no imaging library was added.
+- A whole-slide hotspot sends one image, not the same slide twice.
+- The image is downloaded when the teacher asks, to compute the cache key. The proxy allows 30 s for that request.

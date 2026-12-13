@@ -10,6 +10,7 @@ import { TextStatusBadge } from "@/components/TextStatusBadge";
 import { RefreshWhile } from "@/components/RefreshWhile";
 import { JoinQr } from "@/components/JoinQr";
 import { LiveHeatmap } from "@/components/LiveHeatmap";
+import { ExplanationDrafts } from "@/components/ExplanationDrafts";
 
 /** This site's origin as the browser reached it, for the join QR code. */
 async function requestOrigin(): Promise<string> {
@@ -76,6 +77,8 @@ async function LectureDetail({ params }: { params: Promise<{ id: string }> }) {
           slides={lecture.slides.map(({ slideNumber, imageUrl }) => ({ slideNumber, imageUrl }))}
         />
       )}
+
+      {lecture.slides.length > 0 && env.aiExplainEnabled() && <ExplanationDrafts lectureId={id} />}
 
       <h2 className="mb-3 text-xs font-medium uppercase tracking-[0.15em] text-ink-muted">Slides and their text</h2>
 

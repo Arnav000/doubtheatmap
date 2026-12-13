@@ -1,0 +1,91 @@
+"""Test doubles for the generation pipeline. No test calls a real model API."""
+
+import json
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from decimal import Decimal
+from typing import Any
+
+import pymupdf
+
+from app.bundle import Bundle
+from app.generation import GenerationConfig
+from app.providers import ProviderError, RawResult, Repair
+
+MODEL = "gemini-3.5-flash-lite"
+
+
+def slide_png(width: int = 1600, height: int = 900) -> bytes:
+    pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, width, height), False)
+    pix.clear_with(230)
+    return bytes(pix.tobytes("png"))
+
+
+def good_output(**overrides: Any) -> dict[str, Any]:
+    out: dict[str, Any] = {
+        "region_summary": "The formula for conditional probability.",
+        "likely_confusion": "Students mix up P(A|B) and P(B|A).",
+        "explanation": "P(A|B) asks: among the cases where B happened, how often did A happen?",
+        "quiz": [
+            {
+                "question": "Which is P(rain | clouds)?",
+                "options": [
+                    "Chance of rain on cloudy days",
+                    "Chance of clouds on rainy days",
+                    "Both",
+                    "Neither",
+                ],
+                "answer_index": 0,
+                "rationale": "The condition comes after the bar.",
+            },
+            {
+                "question": "What does the denominator P(B) do?",
+                "options": ["Restricts to cases where B happened", "Adds B", "Nothing", "Doubles A"],
+                "answer_index": 0,
+                "rationale": "Dividing by P(B) keeps only B's cases.",
+            },
+        ],
+        "confidence": "high",
+        "needs_teacher_attention": False,
+    }
+    out.update(overrides)
+    return out
+
+
+Step = str | ProviderError | Callable[[], RawResult]
+
+
+@dataclass
+class FakeProvider:
+    """Returns scripted replies in order: a string is the model's text, a
+    ProviderError is raised."""
+
+    script: list[Step] = field(default_factory=list)
+    model: str = MODEL
+    name: str = "fake"
+    tokens_in: int = 1000
+    tokens_out: int = 200
+    calls: list[tuple[Bundle, str, Repair | None]] = field(default_factory=list)
+
+    def generate(self, bundle: Bundle, prompt_version: str, repair: Repair | None = None) -> RawResult:
+        self.calls.append((bundle, prompt_version, repair))
+        step = self.script.pop(0) if self.script else json.dumps(good_output())
+        if isinstance(step, ProviderError):
+            raise step
+        if callable(step):
+            return step()
+        return RawResult(step, self.tokens_in, self.tokens_out, 1234, self.model)
+
+
+def config(
+    provider: FakeProvider | None = None, cap: str = "2.00", max_attempts: int = 3
+) -> GenerationConfig:
+    image = slide_png()
+    return GenerationConfig(
+        provider=provider or FakeProvider(),
+        prompt_version="explain_v1",
+        cost_cap_usd=Decimal(cap),
+        max_attempts=max_attempts,
+        stale_lock_seconds=900,
+        fetch_image=lambda url: image,
+    )

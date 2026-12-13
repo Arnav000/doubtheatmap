@@ -59,7 +59,8 @@ doubtheatmap/                       (new repo under Arnav000)
                      jobs, worker, provider adapters. Talks to Postgres via SQLAlchemy.
   eval/              Python CLI: export, ablation runs, judge, stats, report.
   prisma/            schema.prisma + migrations — the ONLY schema source of truth.
-  prompts/           explain_v1.md, judge_v1.md, ... (versioned, immutable once used)
+  services/ai/prompts/  explain_v1.md, judge_v1.md, ... (versioned, immutable once used;
+                     inside the service so they ship with it, D-030)
   docs/              decisions.md, architecture diagram, pilot protocol.
   .github/workflows/ ci.yml
 ```

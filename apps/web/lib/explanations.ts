@@ -1,0 +1,75 @@
+// Shapes returned by the AI service's explanation routes (services/ai/app/api.py
+// and generation.py), passed through unchanged to the browser. Types only, so
+// client components can import them. Teacher-only: none of this reaches students.
+
+export const CONTEXT_MODES = ["crop_only", "crop_full", "crop_full_neighbours"] as const;
+export type ContextMode = (typeof CONTEXT_MODES)[number];
+
+export type JobStatus = "queued" | "running" | "done" | "failed";
+
+export interface ExplanationRequested {
+  jobId: string;
+  hotspotId: string;
+  status: JobStatus;
+  /** An earlier request with identical inputs was reused instead of calling the model again. */
+  cached: boolean;
+}
+
+export interface QuizItemDraft {
+  position: number;
+  question: string;
+  options: string[];
+  answerIndex: number;
+  rationale: string;
+}
+
+export interface ExplanationDraft {
+  id: string;
+  status: "draft" | "approved" | "rejected" | "failed";
+  regionSummary: string | null;
+  likelyConfusion: string | null;
+  text: string | null;
+  confidence: "high" | "medium" | "low" | null;
+  needsTeacherAttention: boolean;
+  error: string | null;
+  tokensIn: number;
+  tokensOut: number;
+  /** Decimal string, e.g. "0.000800". */
+  costUsd: string;
+  latencyMs: number;
+  model: string;
+  quiz: QuizItemDraft[];
+}
+
+export interface ExplanationItem {
+  job: {
+    id: string;
+    status: JobStatus;
+    error: string | null;
+    attempts: number;
+    createdAt: string;
+    contextMode: ContextMode;
+    model: string;
+    promptVersion: string;
+  };
+  hotspot: {
+    id: string;
+    slideNumber: number;
+    bbox: { x: number; y: number; w: number; h: number };
+    uniqueStudents: number;
+    activeStudents: number;
+    markCount: number;
+  };
+  /** Null until the job has run. */
+  explanation: ExplanationDraft | null;
+}
+
+export interface LectureExplanations {
+  model: string;
+  spentUsd: string;
+  capUsd: string;
+  items: ExplanationItem[];
+}
+
+/** Fired on `window` after the teacher asks for explanations, so the drafts panel refreshes. */
+export const EXPLANATIONS_REQUESTED = "explanations:requested";

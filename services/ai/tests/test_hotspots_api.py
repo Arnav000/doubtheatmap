@@ -1,4 +1,4 @@
-"""The internal hotspot routes, against a Prisma-migrated database."""
+"""The internal hotspot and explanation-request routes, against a Prisma-migrated database."""
 
 import uuid
 from dataclasses import dataclass
@@ -10,6 +10,7 @@ from sqlalchemy import Engine, text
 
 from app.api import router
 from app.config import Settings
+from tests.fakes import config
 
 SECRET = "test-internal-secret-at-least-32-characters"
 
@@ -35,6 +36,7 @@ def client(clean_db: Engine) -> TestClient:
         text_max_attempts=1,
         text_stale_lock_seconds=600,
     )
+    app.state.generation = config()
     return TestClient(app)
 
 
@@ -171,37 +173,40 @@ def snapshot_rows(engine: Engine) -> list[tuple[float, float, float, float, int,
     return [tuple(r) for r in rows]
 
 
-def test_snapshot_freezes_the_server_computed_hotspot(client: TestClient, clean_db: Engine) -> None:
+def test_explain_freezes_the_server_computed_hotspot(client: TestClient, clean_db: Engine) -> None:
     s = seed(clean_db)
     students = add_students(clean_db, s.lecture_id, 10)
     mark(clean_db, s.slide_ids[0], students[:3], 0.1, 0.1)  # 8×8 cell (0, 0)
     mark(clean_db, s.slide_ids[0], students[3:7], 0.9, 0.9)  # 8×8 cell (7, 7)
-    url = f"/internal/lectures/{s.lecture_id}/hotspots/snapshots"
+    url = f"/internal/lectures/{s.lecture_id}/explanations"
 
     res = client.post(
         url, json={"slideNumber": 1, "grid": 8, "key": "7.7.1.1"}, headers=headers(s.teacher_id)
     )
     assert res.status_code == 201
     [saved] = res.json()
-    assert saved["hotspot"]["uniqueStudents"] == 4
+    assert (saved["status"], saved["cached"]) == ("queued", False)
     assert snapshot_rows(clean_db) == [(7 / 8, 7 / 8, 1 / 8, 1 / 8, 4, 4, 10, 8, "organic")]
 
     # Later marks don't change the snapshot.
     mark(clean_db, s.slide_ids[0], students[7:], 0.9, 0.9)
     assert snapshot_rows(clean_db)[0][5] == 4
 
-    # "Explain all" freezes every hotspot on the slide.
+    # "Explain all" covers every hotspot on the slide. The (7, 7) region is
+    # unchanged apart from its student count, so its queued job is reused.
     res = client.post(url, json={"slideNumber": 1, "grid": 8}, headers=headers(s.teacher_id))
     assert res.status_code == 201
-    assert sorted(h["hotspot"]["key"] for h in res.json()) == ["0.0.1.1", "7.7.1.1"]
-    assert len(snapshot_rows(clean_db)) == 3
+    by_cached = {r["cached"]: r for r in res.json()}
+    assert by_cached[True]["jobId"] == saved["jobId"]
+    assert by_cached[False]["status"] == "queued"
+    assert len(snapshot_rows(clean_db)) == 2
 
 
-def test_snapshot_of_a_vanished_hotspot_is_a_conflict(client: TestClient, clean_db: Engine) -> None:
+def test_explaining_a_vanished_hotspot_is_a_conflict(client: TestClient, clean_db: Engine) -> None:
     s = seed(clean_db)
     students = add_students(clean_db, s.lecture_id, 10)
     mark(clean_db, s.slide_ids[0], students[:3], 0.1, 0.1)
-    url = f"/internal/lectures/{s.lecture_id}/hotspots/snapshots"
+    url = f"/internal/lectures/{s.lecture_id}/explanations"
     h = headers(s.teacher_id)
 
     # A key the server doesn't compute (e.g. a forged bigger box) is refused.

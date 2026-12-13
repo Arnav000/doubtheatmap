@@ -7,8 +7,11 @@ it with a database migrated by Prisma and fails on any difference.
 
 import enum
 from datetime import datetime
+from decimal import Decimal
+from typing import Any
 
-from sqlalchemy import Boolean, DateTime, Double, Enum, ForeignKey, Integer, String, Text, Uuid, text
+from sqlalchemy import Boolean, DateTime, Double, Enum, ForeignKey, Integer, Numeric, String, Text, Uuid, text
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 UUID_DEFAULT = text("gen_random_uuid()")
@@ -45,6 +48,41 @@ hotspot_source_enum = Enum(
     create_type=False,
     values_callable=lambda e: [m.value for m in e],
 )
+
+
+def _pg_enum(cls: type[enum.StrEnum], name: str) -> Enum:
+    return Enum(cls, name=name, create_type=False, values_callable=lambda e: [m.value for m in e])
+
+
+class ContextMode(enum.StrEnum):
+    crop_only = "crop_only"
+    crop_full = "crop_full"
+    crop_full_neighbours = "crop_full_neighbours"
+
+
+class JobStatus(enum.StrEnum):
+    queued = "queued"
+    running = "running"
+    done = "done"
+    failed = "failed"
+
+
+class ContentStatus(enum.StrEnum):
+    draft = "draft"
+    approved = "approved"
+    rejected = "rejected"
+    failed = "failed"
+
+
+class Confidence(enum.StrEnum):
+    high = "high"
+    medium = "medium"
+    low = "low"
+
+
+class QuizSource(enum.StrEnum):
+    ai = "ai"
+    teacher_transfer = "teacher_transfer"
 
 
 def _ts(nullable: bool = False, default: bool = True) -> Mapped[datetime]:
@@ -133,6 +171,78 @@ class Hotspot(Base):
     activeStudents: Mapped[int] = mapped_column(Integer)
     gridSize: Mapped[int] = mapped_column(Integer)
     source: Mapped[HotspotSource] = mapped_column(hotspot_source_enum, server_default=text("'organic'"))
+    createdAt: Mapped[datetime] = _ts()
+
+
+def _uuid_fk(target: str) -> Mapped[str]:
+    return mapped_column(Uuid(as_uuid=False), ForeignKey(target, ondelete="CASCADE"))
+
+
+class GenerationJob(Base):
+    __tablename__ = "GenerationJob"
+
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, server_default=UUID_DEFAULT)
+    hotspotId: Mapped[str] = _uuid_fk("Hotspot.id")
+    contextMode: Mapped[ContextMode] = mapped_column(_pg_enum(ContextMode, "ContextMode"))
+    model: Mapped[str] = mapped_column(Text)
+    promptVersion: Mapped[str] = mapped_column(Text)
+    cacheKey: Mapped[str] = mapped_column(Text)
+    status: Mapped[JobStatus] = mapped_column(
+        _pg_enum(JobStatus, "JobStatus"), server_default=text("'queued'")
+    )
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    attempts: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    lockedAt: Mapped[datetime | None] = _ts(nullable=True, default=False)
+    createdAt: Mapped[datetime] = _ts()
+    startedAt: Mapped[datetime | None] = _ts(nullable=True, default=False)
+    finishedAt: Mapped[datetime | None] = _ts(nullable=True, default=False)
+
+
+class Explanation(Base):
+    __tablename__ = "Explanation"
+
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, server_default=UUID_DEFAULT)
+    hotspotId: Mapped[str] = _uuid_fk("Hotspot.id")
+    jobId: Mapped[str] = mapped_column(
+        Uuid(as_uuid=False), ForeignKey("GenerationJob.id", ondelete="CASCADE"), unique=True
+    )
+    contextMode: Mapped[ContextMode] = mapped_column(_pg_enum(ContextMode, "ContextMode"))
+    model: Mapped[str] = mapped_column(Text)
+    promptVersion: Mapped[str] = mapped_column(Text)
+    status: Mapped[ContentStatus] = mapped_column(
+        _pg_enum(ContentStatus, "ContentStatus"), server_default=text("'draft'")
+    )
+    regionSummary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    likelyConfusion: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # The column is "text"; the attribute isn't, so it doesn't shadow sqlalchemy.text here.
+    body: Mapped[str | None] = mapped_column("text", Text, nullable=True)
+    confidence: Mapped[Confidence | None] = mapped_column(_pg_enum(Confidence, "Confidence"), nullable=True)
+    needsTeacherAttention: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    rawOutput: Mapped[str] = mapped_column(Text)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    tokensIn: Mapped[int] = mapped_column(Integer)
+    tokensOut: Mapped[int] = mapped_column(Integer)
+    costUsd: Mapped[Decimal] = mapped_column(Numeric(10, 6))
+    latencyMs: Mapped[int] = mapped_column(Integer)
+    createdAt: Mapped[datetime] = _ts()
+
+
+class QuizItem(Base):
+    __tablename__ = "QuizItem"
+
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, server_default=UUID_DEFAULT)
+    explanationId: Mapped[str] = _uuid_fk("Explanation.id")
+    position: Mapped[int] = mapped_column(Integer)
+    question: Mapped[str] = mapped_column(Text)
+    options: Mapped[Any] = mapped_column(JSONB)
+    answerIndex: Mapped[int] = mapped_column(Integer)
+    rationale: Mapped[str] = mapped_column(Text)
+    status: Mapped[ContentStatus] = mapped_column(
+        _pg_enum(ContentStatus, "ContentStatus"), server_default=text("'draft'")
+    )
+    source: Mapped[QuizSource] = mapped_column(
+        _pg_enum(QuizSource, "QuizSource"), server_default=text("'ai'")
+    )
     createdAt: Mapped[datetime] = _ts()
 
 

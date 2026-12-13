@@ -46,7 +46,7 @@ def _active_students(conn: Connection, lecture_id: str, live: bool) -> int:
     )
 
 
-def _load(conn: Connection, lecture_id: str, teacher_id: str, grid_size: int) -> LectureHotspots:
+def load_hotspots(conn: Connection, lecture_id: str, teacher_id: str, grid_size: int) -> LectureHotspots:
     lecture = conn.execute(
         text('SELECT "currentSlide" FROM "Lecture" WHERE id = :id AND "teacherId" = :teacher_id'),
         {"id": lecture_id, "teacher_id": teacher_id},
@@ -82,60 +82,44 @@ def _load(conn: Connection, lecture_id: str, teacher_id: str, grid_size: int) ->
 
 def lecture_hotspots(engine: Engine, lecture_id: str, teacher_id: str, grid_size: int) -> LectureHotspots:
     with engine.connect() as conn:
-        return _load(conn, lecture_id, teacher_id, grid_size)
+        return load_hotspots(conn, lecture_id, teacher_id, grid_size)
 
 
-@dataclass(frozen=True)
-class Snapshot:
-    id: str
-    hotspot: Hotspot
-    active_students: int
+def choose(current: LectureHotspots, slide_number: int, key: str | None) -> list[Hotspot]:
+    """The hotspot named by `key`, or every hotspot on the slide (key=None).
+    Detection has just run on the server: the browser only names which one it
+    means, so it can't make up a bbox or counts."""
+    on_slide = current.by_slide.get(slide_number, [])
+    chosen = on_slide if key is None else [h for h in on_slide if h.key == key]
+    if not chosen:
+        raise HotspotGone(
+            "There are no hotspots on this slide."
+            if key is None
+            else "That hotspot changed as new marks came in. Pick it again."
+        )
+    return chosen
 
 
-def snapshot(
-    engine: Engine, lecture_id: str, teacher_id: str, slide_number: int, grid_size: int, key: str | None
-) -> list[Snapshot]:
-    """Freezes one hotspot (by key) or all hotspots on a slide (key=None).
-
-    Detection runs again here, on the server, in the same transaction as the
-    insert: the browser only names which hotspot it means, so it can't make
-    up a bbox or counts.
-    """
-    with engine.begin() as conn:
-        current = _load(conn, lecture_id, teacher_id, grid_size)
-        on_slide = current.by_slide.get(slide_number, [])
-        chosen = on_slide if key is None else [h for h in on_slide if h.key == key]
-        if not chosen:
-            raise HotspotGone(
-                "There are no hotspots on this slide."
-                if key is None
-                else "That hotspot changed as new marks came in. Pick it again."
-            )
-        slide_id = conn.execute(
-            text('SELECT id FROM "Slide" WHERE "lectureId" = :id AND "slideNumber" = :n'),
-            {"id": lecture_id, "n": slide_number},
-        ).scalar_one()
-        saved = []
-        for h in chosen:
-            x, y, w, hh = h.bbox
-            new_id = conn.execute(
-                text(
-                    """INSERT INTO "Hotspot"
-                       ("slideId", x, y, w, h, "markCount", "uniqueStudents", "activeStudents", "gridSize")
-                       VALUES (:slide_id, :x, :y, :w, :h, :marks, :students, :active, :grid)
-                       RETURNING id"""
-                ),
-                {
-                    "slide_id": slide_id,
-                    "x": x,
-                    "y": y,
-                    "w": w,
-                    "h": hh,
-                    "marks": h.mark_count,
-                    "students": h.unique_students,
-                    "active": current.active_students,
-                    "grid": grid_size,
-                },
-            ).scalar_one()
-            saved.append(Snapshot(str(new_id), h, current.active_students))
-        return saved
+def insert_snapshot(conn: Connection, slide_id: str, h: Hotspot, active_students: int) -> str:
+    """Freezes a detected hotspot as a Hotspot row; returns its id."""
+    x, y, w, hh = h.bbox
+    new_id = conn.execute(
+        text(
+            """INSERT INTO "Hotspot"
+               ("slideId", x, y, w, h, "markCount", "uniqueStudents", "activeStudents", "gridSize")
+               VALUES (:slide_id, :x, :y, :w, :h, :marks, :students, :active, :grid)
+               RETURNING id"""
+        ),
+        {
+            "slide_id": slide_id,
+            "x": x,
+            "y": y,
+            "w": w,
+            "h": hh,
+            "marks": h.mark_count,
+            "students": h.unique_students,
+            "active": active_students,
+            "grid": h.grid_size,
+        },
+    ).scalar_one()
+    return str(new_id)

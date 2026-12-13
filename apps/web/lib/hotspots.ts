@@ -3,7 +3,7 @@
 // can import them.
 
 export interface HotspotBox {
-  /** Names the hotspot within one slide and grid size; used for snapshots. */
+  /** Names the hotspot within one slide and grid size; sent back to ask for an explanation. */
   key: string;
   /** Normalised to [0, 1]. */
   bbox: { x: number; y: number; w: number; h: number };
@@ -19,10 +19,4 @@ export interface LectureHotspots {
   /** Unique students a cell needs to be part of a hotspot. */
   threshold: number;
   slides: { slideNumber: number; hotspots: HotspotBox[] }[];
-}
-
-export interface HotspotSnapshot {
-  id: string;
-  hotspot: HotspotBox;
-  activeStudents: number;
 }

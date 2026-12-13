@@ -10,6 +10,9 @@ dependencies = [
   "psycopg[binary]~=3.3.10",
   "pymupdf~=2.2",
   "httpx~=0.29.0",
+  # Model providers (Phase 3). Only the one named by AI_PROVIDER is used.
+  "anthropic~=2.20",
+  "google-genai~=3.9",
 ]
 
 [project.optional-dependencies]
@@ -40,7 +43,7 @@ ignore_missing_imports = true
 
 # PyMuPDF ships without type hints, so allow untyped calls where it's used.
 [[tool.mypy.overrides]]
-module = ["app.text_extraction", "tests.pdfs"]
+module = ["app.text_extraction", "app.bundle", "tests.pdfs", "tests.fakes", "tests.test_bundle"]
 disallow_untyped_calls = false
 warn_return_any = false
 

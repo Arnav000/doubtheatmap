@@ -1,0 +1,282 @@
+"""The generation queue and worker, end to end against the database, with a fake model."""
+
+import json
+from decimal import Decimal
+from typing import Any
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from sqlalchemy import Engine, text
+
+from app import generation
+from app.api import router
+from app.generation import BudgetReached, GenerationConfig, process_one, request_explanations
+from app.providers import ProviderError, RawResult
+from tests.fakes import MODEL, FakeProvider, config, good_output
+from tests.test_hotspots_api import SECRET, add_students, headers, mark, seed
+
+
+def hot_lecture(engine: Engine, code: str = "GEN234", email: str = "t@example.com") -> tuple[str, str]:
+    """A lecture whose slide 1 has one hotspot in 8×8 cell (7, 7). Returns (teacher, lecture)."""
+    s = seed(engine, email=email, code=code, slides=3)
+    with engine.begin() as conn:
+        for n, body in ((1, "Before"), (2, "P(A|B) = P(A and B) / P(B)"), (3, "After")):
+            conn.execute(
+                text('UPDATE "Slide" SET text = :t WHERE "lectureId" = :l AND "slideNumber" = :n'),
+                {"t": body, "l": s.lecture_id, "n": n},
+            )
+    students = add_students(engine, s.lecture_id, 10)
+    mark(engine, s.slide_ids[1], students[:4], 0.9, 0.9)
+    return s.teacher_id, s.lecture_id
+
+
+def request(engine: Engine, cfg: GenerationConfig, teacher: str, lecture: str, **kw: Any) -> list[Any]:
+    return request_explanations(engine, cfg, lecture, teacher, 2, 8, kw.pop("key", "7.7.1.1"), **kw)
+
+
+def job_row(engine: Engine, job_id: str) -> dict[str, Any]:
+    with engine.connect() as conn:
+        row = conn.execute(
+            text(
+                """SELECT status::text, attempts, error, "lockedAt" > now() AS backed_off
+                   FROM "GenerationJob" WHERE id = :id"""
+            ),
+            {"id": job_id},
+        ).one()
+    return dict(row._mapping)
+
+
+def explanation(engine: Engine, job_id: str) -> dict[str, Any]:
+    with engine.connect() as conn:
+        row = conn.execute(
+            text(
+                """SELECT status::text, text, confidence::text, "rawOutput", error,
+                          "tokensIn", "tokensOut", "costUsd", model,
+                          (SELECT count(*) FROM "QuizItem" q WHERE q."explanationId" = e.id) AS quiz
+                   FROM "Explanation" e WHERE "jobId" = :id"""
+            ),
+            {"id": job_id},
+        ).one()
+    return dict(row._mapping)
+
+
+def test_end_to_end_draft(clean_db: Engine) -> None:
+    teacher, lecture = hot_lecture(clean_db)
+    provider = FakeProvider()
+    cfg = config(provider)
+    [req] = request(clean_db, cfg, teacher, lecture)
+
+    assert process_one(clean_db, cfg) is True
+    assert process_one(clean_db, cfg) is False  # queue empty
+
+    assert job_row(clean_db, req.job_id)["status"] == "done"
+    e = explanation(clean_db, req.job_id)
+    assert (e["status"], e["confidence"], e["quiz"], e["error"]) == ("draft", "high", 2, None)
+    assert (e["tokensIn"], e["tokensOut"], e["model"]) == (1000, 200, MODEL)
+    # 1000 × $0.30/M + 200 × $2.50/M
+    assert e["costUsd"] == Decimal("0.000800")
+
+    # The model saw the region, the whole slide, and the slide texts as data.
+    [(bundle, version, repair)] = provider.calls
+    assert (version, repair) == ("explain_v1", None)
+    assert [label for label, _ in bundle.images] == ["marked region", "whole slide"]
+    assert "<slide_text>\nP(A|B) = P(A and B) / P(B)\n</slide_text>" in bundle.user_text
+    assert "<previous_slide_text>\nBefore\n</previous_slide_text>" in bundle.user_text
+    assert "4 of 10 students" in bundle.user_text
+
+
+def test_repair_attempt_fixes_bad_output(clean_db: Engine) -> None:
+    teacher, lecture = hot_lecture(clean_db)
+    too_long = json.dumps(good_output(explanation="word " * 121))
+    provider = FakeProvider(script=[too_long, json.dumps(good_output())])
+    cfg = config(provider)
+    [req] = request(clean_db, cfg, teacher, lecture)
+    process_one(clean_db, cfg)
+
+    repair = provider.calls[1][2]
+    assert repair is not None and "121 words" in repair.problem and repair.previous_output == too_long
+    e = explanation(clean_db, req.job_id)
+    assert e["status"] == "draft"
+    assert (e["tokensIn"], e["tokensOut"]) == (2000, 400)  # both calls counted
+    assert "--- repair attempt ---" in e["rawOutput"]
+
+
+def test_unrepairable_output_fails_and_keeps_raw_output(clean_db: Engine) -> None:
+    teacher, lecture = hot_lecture(clean_db)
+    provider = FakeProvider(script=["not json", json.dumps(good_output(quiz=[]))])
+    cfg = config(provider)
+    [req] = request(clean_db, cfg, teacher, lecture)
+    process_one(clean_db, cfg)
+
+    assert job_row(clean_db, req.job_id)["status"] == "failed"
+    e = explanation(clean_db, req.job_id)
+    assert (e["status"], e["text"], e["quiz"]) == ("failed", None, 0)
+    assert "not valid JSON" in e["error"] and "exactly 2 quiz items" in e["error"]
+    assert e["rawOutput"].startswith("not json")
+    assert e["costUsd"] > 0  # failed calls still count against the cap
+
+
+def test_refusal_is_final_and_billed(clean_db: Engine) -> None:
+    teacher, lecture = hot_lecture(clean_db)
+    billed = RawResult("", 900, 50, 10, MODEL)
+    provider = FakeProvider(script=[ProviderError("declined", retryable=False, usage=billed)])
+    cfg = config(provider)
+    [req] = request(clean_db, cfg, teacher, lecture)
+    process_one(clean_db, cfg)
+
+    assert len(provider.calls) == 1  # no repair attempt
+    e = explanation(clean_db, req.job_id)
+    assert (e["status"], e["error"], e["tokensIn"]) == ("failed", "declined", 900)
+
+
+def test_retryable_error_requeues_with_backoff_then_gives_up(clean_db: Engine) -> None:
+    teacher, lecture = hot_lecture(clean_db)
+    outage = ProviderError("503", retryable=True)
+    provider = FakeProvider(script=[outage, outage])
+    cfg = config(provider, max_attempts=2)
+    [req] = request(clean_db, cfg, teacher, lecture)
+
+    process_one(clean_db, cfg)
+    row = job_row(clean_db, req.job_id)
+    assert (row["status"], row["attempts"], row["backed_off"]) == ("queued", 1, True)
+    assert process_one(clean_db, cfg) is False  # not claimable until the backoff ends
+
+    with clean_db.begin() as conn:
+        conn.execute(text('UPDATE "GenerationJob" SET "lockedAt" = now() - interval \'1 second\''))
+    process_one(clean_db, cfg)
+    row = job_row(clean_db, req.job_id)
+    assert (row["status"], row["attempts"], row["error"]) == ("failed", 2, "503")
+    assert len(provider.calls) == 2
+
+
+def test_a_crash_after_a_paid_call_fails_the_job_without_another_call(
+    clean_db: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    teacher, lecture = hot_lecture(clean_db)
+    provider = FakeProvider()
+    cfg = config(provider)
+    [req] = request(clean_db, cfg, teacher, lecture)
+
+    def broken_save(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("database hiccup")
+
+    monkeypatch.setattr(generation, "_save_explanation", broken_save)
+    process_one(clean_db, cfg)
+    assert process_one(clean_db, cfg) is False
+
+    assert len(provider.calls) == 1
+    assert job_row(clean_db, req.job_id)["status"] == "failed"
+
+
+def test_stale_running_job_is_reclaimed_only_while_attempts_remain(clean_db: Engine) -> None:
+    teacher, lecture = hot_lecture(clean_db)
+    cfg = config(max_attempts=2)
+    [req] = request(clean_db, cfg, teacher, lecture)
+    stale = """UPDATE "GenerationJob" SET status = 'running', attempts = :a,
+               "lockedAt" = now() - interval '1 hour'"""
+
+    with clean_db.begin() as conn:  # a worker died mid-call with an attempt left
+        conn.execute(text(stale), {"a": 1})
+    process_one(clean_db, cfg)
+    assert job_row(clean_db, req.job_id)["status"] == "done"
+
+    [req2] = request(clean_db, cfg, teacher, lecture, key="7.7.1.1", mode="crop_only")
+    with clean_db.begin() as conn:  # ...and with none left
+        conn.execute(text(stale + " WHERE id = :id"), {"a": 2, "id": req2.job_id})
+    assert process_one(clean_db, cfg) is False
+    row = job_row(clean_db, req2.job_id)
+    assert row["status"] == "failed" and "interrupted" in row["error"]
+
+
+def test_cache_reuses_live_jobs_but_not_failed_ones_or_other_lectures(clean_db: Engine) -> None:
+    teacher, lecture = hot_lecture(clean_db)
+    provider = FakeProvider(script=[ProviderError("no", retryable=False)])
+    cfg = config(provider)
+    [first] = request(clean_db, cfg, teacher, lecture)
+    [again] = request(clean_db, cfg, teacher, lecture)
+    assert (again.job_id, again.cached) == (first.job_id, True)
+
+    # Another context mode is a different question.
+    [other_mode] = request(clean_db, cfg, teacher, lecture, mode="crop_only")
+    assert other_mode.cached is False
+
+    # A failed job doesn't block asking again.
+    process_one(clean_db, cfg)
+    assert job_row(clean_db, first.job_id)["status"] == "failed"
+    [retry] = request(clean_db, cfg, teacher, lecture)
+    assert retry.cached is False and retry.job_id != first.job_id
+
+    # The same deck taught in another lecture never shares a draft.
+    teacher2, lecture2 = hot_lecture(clean_db, code="SEC234", email="s@example.com")
+    [theirs] = request(clean_db, cfg, teacher2, lecture2)
+    assert theirs.cached is False
+
+    # Slide text arriving later changes what the text modes send.
+    with clean_db.begin() as conn:
+        conn.execute(text('UPDATE "Slide" SET text = \'edited\' WHERE "lectureId" = :l'), {"l": lecture})
+    [after_text] = request(clean_db, cfg, teacher, lecture)
+    assert after_text.cached is False
+
+
+def test_cost_cap_blocks_new_requests_and_queued_jobs(clean_db: Engine) -> None:
+    teacher, lecture = hot_lecture(clean_db)
+    cfg = config(cap="0.0010")  # room for one call at $0.0008
+    [a] = request(clean_db, cfg, teacher, lecture)
+    [b] = request(clean_db, cfg, teacher, lecture, mode="crop_only")
+    process_one(clean_db, cfg)
+    # Under the cap when b was claimed, so it runs: spend can overshoot by
+    # at most the job in flight (documented in docs/decisions.md).
+    process_one(clean_db, cfg)
+    assert explanation(clean_db, b.job_id)["status"] == "draft"
+
+    [c] = request(clean_db, config(cap="0.0020"), teacher, lecture, mode="crop_full")
+    with pytest.raises(BudgetReached):
+        request(clean_db, cfg, teacher, lecture, mode="crop_full")
+
+    process_one(clean_db, config(cap="0.0016"))  # spend $0.0016: at the cap when claimed
+    row = job_row(clean_db, c.job_id)
+    assert row["status"] == "failed" and "budget" in row["error"]
+    assert a.job_id != b.job_id
+
+
+def test_model_change_fails_old_jobs(clean_db: Engine) -> None:
+    teacher, lecture = hot_lecture(clean_db)
+    [req] = request(clean_db, config(), teacher, lecture)
+    other = config(FakeProvider(model="claude-haiku-5-5"))
+    process_one(clean_db, other)
+    assert "model changed" in job_row(clean_db, req.job_id)["error"]
+    assert other.provider.calls == []  # type: ignore[attr-defined]
+
+
+def test_explanations_api(clean_db: Engine) -> None:
+    teacher, lecture = hot_lecture(clean_db)
+    app = FastAPI()
+    app.include_router(router)
+    app.state.engine = clean_db
+    app.state.settings = type("S", (), {"internal_secret": SECRET})()
+    cfg = config()
+    app.state.generation = cfg
+    client = TestClient(app)
+    url = f"/internal/lectures/{lecture}/explanations"
+
+    res = client.post(url, json={"slideNumber": 2, "grid": 8}, headers=headers(teacher))
+    assert res.status_code == 201
+    process_one(clean_db, cfg)
+
+    body = client.get(url, headers=headers(teacher)).json()
+    assert (body["model"], body["spentUsd"], body["capUsd"]) == (MODEL, "0.000800", "2.00")
+    [item] = body["items"]
+    assert item["job"]["status"] == "done"
+    assert item["hotspot"]["slideNumber"] == 2
+    assert item["explanation"]["status"] == "draft"
+    assert [q["position"] for q in item["explanation"]["quiz"]] == [0, 1]
+    assert len(item["explanation"]["quiz"][0]["options"]) == 4
+
+    other_teacher, _ = hot_lecture(clean_db, code="OTH234", email="o@example.com")
+    assert client.get(url, headers=headers(other_teacher)).status_code == 404
+    bad_mode = {"slideNumber": 2, "grid": 8, "contextMode": "everything"}
+    assert client.post(url, json=bad_mode, headers=headers(teacher)).status_code == 422
+
+    app.state.generation = None
+    assert client.get(url, headers=headers(teacher)).status_code == 503

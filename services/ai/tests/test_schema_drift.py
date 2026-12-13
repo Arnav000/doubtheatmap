@@ -23,6 +23,10 @@ def kind(column_type: Any) -> str:
         return f"timestamp(tz={bool(column_type.timezone)})"
     if isinstance(column_type, sa.Float):  # DOUBLE PRECISION
         return "float"
+    if isinstance(column_type, sa.Numeric):  # NUMERIC/DECIMAL (Float, a subclass, is matched above)
+        return f"numeric({column_type.precision},{column_type.scale})"
+    if isinstance(column_type, sa.JSON):  # JSONB and JSON
+        return "json"
     if isinstance(column_type, sa.Boolean):
         return "bool"
     if isinstance(column_type, sa.Integer):

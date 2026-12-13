@@ -1,7 +1,7 @@
 import "server-only";
 import { env } from "@/lib/env";
 
-const TIMEOUT_MS = 10_000;
+const DEFAULT_TIMEOUT_MS = 10_000;
 
 /**
  * Calls the AI service server to server and turns its answer into a Response
@@ -15,7 +15,7 @@ const TIMEOUT_MS = 10_000;
 export async function callAiService(
   path: string,
   teacherId: string,
-  init: { method?: "GET" | "POST"; body?: unknown } = {},
+  init: { method?: "GET" | "POST"; body?: unknown; timeoutMs?: number } = {},
 ): Promise<Response> {
   const service = env.aiService();
   if (!service) {
@@ -33,7 +33,7 @@ export async function callAiService(
       },
       body: init.body === undefined ? undefined : JSON.stringify(init.body),
       cache: "no-store",
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: AbortSignal.timeout(init.timeoutMs ?? DEFAULT_TIMEOUT_MS),
     });
   } catch {
     return Response.json({ error: "The AI service isn't responding. Try again shortly." }, { status: 502 });

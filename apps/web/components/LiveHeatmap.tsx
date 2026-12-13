@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { DEFAULT_GRID, GRID_SIZES, heatColor } from "@/lib/heatmap";
 import type { LectureHeatmap } from "@/lib/heatmap-data";
-import type { HotspotSnapshot, LectureHotspots } from "@/lib/hotspots";
+import { EXPLANATIONS_REQUESTED, type ExplanationRequested } from "@/lib/explanations";
+import type { LectureHotspots } from "@/lib/hotspots";
 import { Card } from "@/components/ui";
 
 const REFRESH_MS = 3000;
@@ -79,33 +80,37 @@ export function LiveHeatmap({
     };
   }, [load, loadHotspots]);
 
-  // A saved-snapshot message only shows on the slide and grid it was made on.
+  // The "explanation requested" message only shows on the slide and grid it was made on.
   const view = `${shownNumber}/${grid}`;
 
-  async function snapshot(key: string | null) {
+  async function explain(key: string | null) {
     const on = view;
     setSaving(key ?? "all");
     setSaved(null);
     try {
-      const res = await fetch(`/api/teacher/lectures/${lectureId}/hotspots/snapshots`, {
+      const res = await fetch(`/api/teacher/lectures/${lectureId}/explanations`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ slideNumber: shownNumber, grid, ...(key ? { key } : {}) }),
       });
-      const body = (await res.json().catch(() => null)) as HotspotSnapshot[] | { error?: string } | null;
+      const body = (await res.json().catch(() => null)) as ExplanationRequested[] | { error?: string } | null;
       if (!res.ok || !Array.isArray(body)) {
-        setSaved({ text: (body as { error?: string } | null)?.error ?? "Couldn't save. Try again.", ok: false, on });
+        setSaved({ text: (body as { error?: string } | null)?.error ?? "Couldn't ask for it. Try again.", ok: false, on });
         void loadHotspots();
         return;
       }
-      const students = body.map((s) => s.hotspot.uniqueStudents).join(", ");
+      window.dispatchEvent(new Event(EXPLANATIONS_REQUESTED));
+      const reused = body.filter((r) => r.cached).length;
+      const fresh = body.length - reused;
+      const drafts = (n: number) => (n === 1 ? "1 draft" : `${n} drafts`);
       setSaved({
         ok: true,
         on,
         text:
-          body.length === 1
-            ? `Saved a snapshot of this hotspot (${students} students). Explanations aren't generated yet.`
-            : `Saved snapshots of ${body.length} hotspots (${students} students). Explanations aren't generated yet.`,
+          fresh === 0
+            ? "Already asked for: see the drafts below."
+            : `Generating ${drafts(fresh)}${reused ? ` (${reused} already asked for)` : ""}. ` +
+              "Drafts appear below, visible only to you.",
       });
     } finally {
       setSaving(null);
@@ -268,10 +273,10 @@ export function LiveHeatmap({
           {explainEnabled && boxes.length > 1 && (
             <button
               disabled={saving !== null}
-              onClick={() => void snapshot(null)}
+              onClick={() => void explain(null)}
               className="rounded-full border border-accent px-3 py-1 text-xs font-medium text-accent hover:bg-accent/10 disabled:opacity-50"
             >
-              {saving === "all" ? "Saving…" : "Explain all hotspots on this slide"}
+              {saving === "all" ? "Asking…" : "Explain all hotspots on this slide"}
             </button>
           )}
         </div>
@@ -303,10 +308,10 @@ export function LiveHeatmap({
                     {explainEnabled && (
                       <button
                         disabled={saving !== null}
-                        onClick={() => void snapshot(h.key)}
+                        onClick={() => void explain(h.key)}
                         className="rounded-full bg-accent px-3 py-1 text-xs font-medium text-white hover:bg-accent-dark disabled:opacity-50"
                       >
-                        {saving === h.key ? "Saving…" : "Explain this"}
+                        {saving === h.key ? "Asking…" : "Explain this"}
                       </button>
                     )}
                   </li>

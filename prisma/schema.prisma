@@ -24,6 +24,39 @@ enum HotspotSource {
   curated
 }
 
+// What the model is shown besides the cropped region (the ablation in Phase 5).
+enum ContextMode {
+  crop_only
+  crop_full
+  crop_full_neighbours
+}
+
+enum JobStatus {
+  queued
+  running
+  done
+  failed
+}
+
+// Explanations and quiz items: drafts until a teacher acts (Phase 4).
+enum ContentStatus {
+  draft
+  approved
+  rejected
+  failed
+}
+
+enum Confidence {
+  high
+  medium
+  low
+}
+
+enum QuizSource {
+  ai
+  teacher_transfer
+}
+
 model Teacher {
   id           String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   name         String
@@ -124,8 +157,82 @@ model Hotspot {
   gridSize       Int
   source         HotspotSource @default(organic)
   createdAt      DateTime      @default(now()) @db.Timestamptz(3)
+  jobs           GenerationJob[]
+  explanations   Explanation[]
 
   @@index([slideId])
+}
+
+// One request to generate an explanation for a hotspot snapshot. The AI
+// worker claims queued jobs with FOR UPDATE SKIP LOCKED. cacheKey identifies
+// the exact inputs; the migration adds a partial unique index on it (failed
+// jobs excluded), so the same inputs are never generated twice.
+model GenerationJob {
+  id            String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  hotspotId     String        @db.Uuid
+  hotspot       Hotspot       @relation(fields: [hotspotId], references: [id], onDelete: Cascade)
+  contextMode   ContextMode
+  model         String
+  promptVersion String
+  cacheKey      String
+  status        JobStatus     @default(queued)
+  error         String?
+  attempts      Int           @default(0)
+  lockedAt      DateTime?     @db.Timestamptz(3)
+  createdAt     DateTime      @default(now()) @db.Timestamptz(3)
+  startedAt     DateTime?     @db.Timestamptz(3)
+  finishedAt    DateTime?     @db.Timestamptz(3)
+  explanation   Explanation?
+
+  @@index([status, createdAt])
+  @@index([hotspotId])
+}
+
+// The model's output for one job. A failed row keeps the raw output and the
+// validation error. `model` is the model that actually answered.
+model Explanation {
+  id                    String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  hotspotId             String        @db.Uuid
+  hotspot               Hotspot       @relation(fields: [hotspotId], references: [id], onDelete: Cascade)
+  jobId                 String        @unique @db.Uuid
+  job                   GenerationJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  contextMode           ContextMode
+  model                 String
+  promptVersion         String
+  status                ContentStatus @default(draft)
+  regionSummary         String?
+  likelyConfusion       String?
+  text                  String?
+  confidence            Confidence?
+  needsTeacherAttention Boolean       @default(false)
+  rawOutput             String
+  error                 String?
+  tokensIn              Int
+  tokensOut             Int
+  costUsd               Decimal       @db.Decimal(10, 6)
+  latencyMs             Int
+  createdAt             DateTime      @default(now()) @db.Timestamptz(3)
+  quizItems             QuizItem[]
+
+  @@index([hotspotId])
+}
+
+// A multiple-choice question attached to an explanation. `options` is a JSON
+// array of exactly four strings (CHECK in the migration).
+model QuizItem {
+  id            String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  explanationId String        @db.Uuid
+  explanation   Explanation   @relation(fields: [explanationId], references: [id], onDelete: Cascade)
+  position      Int
+  question      String
+  options       Json
+  answerIndex   Int
+  rationale     String
+  status        ContentStatus @default(draft)
+  source        QuizSource    @default(ai)
+  createdAt     DateTime      @default(now()) @db.Timestamptz(3)
+
+  @@unique([explanationId, position])
 }
 
 // Fixed-window rate limit counters, keyed like "login:ip:1.2.3.4".

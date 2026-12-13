@@ -1,5 +1,6 @@
 import os
 from dataclasses import dataclass
+from decimal import Decimal
 
 
 def _required(name: str) -> str:
@@ -30,6 +31,15 @@ class Settings:
     # A `running` job whose lock is older than this is assumed to belong to a
     # worker that died (e.g. a Render restart) and is claimed again.
     text_stale_lock_seconds: int
+    # Generation (Phase 3). Off unless both are set; the model is an exact,
+    # pinned id and must have a price in app/pricing.py.
+    ai_provider: str | None = None
+    ai_model: str | None = None
+    ai_cost_cap_usd: Decimal = Decimal("2.00")
+    generation_max_attempts: int = 3
+    # Longer than the slowest call: 180 s SDK timeout x 3 tries (2 SDK retries),
+    # so a live job is never mistaken for a dead worker's.
+    generation_stale_lock_seconds: int = 900
 
 
 def load_settings() -> Settings:
@@ -51,4 +61,8 @@ def load_settings() -> Settings:
         worker_poll_seconds=float(os.environ.get("WORKER_POLL_SECONDS", "2")),
         text_max_attempts=int(os.environ.get("TEXT_MAX_ATTEMPTS", "3")),
         text_stale_lock_seconds=int(os.environ.get("TEXT_STALE_LOCK_SECONDS", "600")),
+        ai_provider=os.environ.get("AI_PROVIDER") or None,
+        ai_model=os.environ.get("AI_MODEL") or None,
+        ai_cost_cap_usd=Decimal(os.environ.get("AI_COST_CAP_USD", "2.00")),
+        generation_max_attempts=int(os.environ.get("GENERATION_MAX_ATTEMPTS", "3")),
     )

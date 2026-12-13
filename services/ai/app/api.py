@@ -8,15 +8,25 @@ used for logging and to re-check ownership in SQL.
 import hmac
 import logging
 import uuid
-from typing import Annotated
+from typing import Annotated, Any
 
+import httpx
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import Engine
 
 from app.config import Settings
+from app.generation import (
+    DEFAULT_CONTEXT_MODE,
+    BudgetReached,
+    ContextModeName,
+    GenerationConfig,
+    lecture_spend,
+    list_explanations,
+    request_explanations,
+)
 from app.hotspots import Hotspot, threshold
-from app.lecture_hotspots import GRID_SIZES, HotspotGone, LectureNotFound, lecture_hotspots, snapshot
+from app.lecture_hotspots import GRID_SIZES, HotspotGone, LectureNotFound, lecture_hotspots, load_hotspots
 
 log = logging.getLogger(__name__)
 
@@ -105,36 +115,80 @@ def get_hotspots(
     )
 
 
-class SnapshotIn(BaseModel):
+class ExplainIn(BaseModel):
     slideNumber: int = Field(ge=1)
     grid: int
     # One hotspot's key, or omitted for every hotspot on the slide.
     key: str | None = Field(default=None, max_length=40)
+    contextMode: ContextModeName = DEFAULT_CONTEXT_MODE
 
 
-class SnapshotOut(BaseModel):
-    id: str
-    hotspot: HotspotOut
-    activeStudents: int
+class RequestedOut(BaseModel):
+    jobId: str
+    hotspotId: str
+    status: str
+    cached: bool
 
 
-@router.post("/lectures/{lecture_id}/hotspots/snapshots", status_code=201)
-def create_snapshots(
-    lecture_id: uuid.UUID, body: SnapshotIn, engine: EngineDep, teacher_id: TeacherId
-) -> list[SnapshotOut]:
+def get_generation(request: Request) -> GenerationConfig:
+    cfg: GenerationConfig | None = request.app.state.generation
+    if cfg is None:
+        raise HTTPException(status_code=503, detail="AI generation isn't configured on the server.")
+    return cfg
+
+
+GenerationDep = Annotated[GenerationConfig, Depends(get_generation)]
+
+
+@router.post("/lectures/{lecture_id}/explanations", status_code=201)
+def create_explanations(
+    lecture_id: uuid.UUID, body: ExplainIn, engine: EngineDep, cfg: GenerationDep, teacher_id: TeacherId
+) -> list[RequestedOut]:
     try:
-        saved = snapshot(
-            engine, str(lecture_id), str(teacher_id), body.slideNumber, _grid(body.grid), body.key
+        requested = request_explanations(
+            engine,
+            cfg,
+            str(lecture_id),
+            str(teacher_id),
+            body.slideNumber,
+            _grid(body.grid),
+            body.key,
+            body.contextMode,
         )
-    except LectureNotFound:
-        raise HTTPException(status_code=404, detail="Lecture not found.") from None
-    except HotspotGone as gone:
-        raise HTTPException(status_code=409, detail=str(gone)) from None
+    except (LectureNotFound, LookupError):
+        raise HTTPException(status_code=404, detail="Lecture or slide not found.") from None
+    except (HotspotGone, BudgetReached) as e:
+        raise HTTPException(status_code=409, detail=str(e)) from None
+    except httpx.HTTPError:
+        log.exception("slide image download failed", extra={"lecture_id": str(lecture_id)})
+        raise HTTPException(status_code=502, detail="Couldn't load the slide image. Try again.") from None
     log.info(
-        "hotspot snapshots saved",
-        extra={"teacher_id": str(teacher_id), "lecture_id": str(lecture_id), "count": len(saved)},
+        "explanations requested",
+        extra={
+            "teacher_id": str(teacher_id),
+            "lecture_id": str(lecture_id),
+            "jobs": len(requested),
+            "cached": sum(r.cached for r in requested),
+        },
     )
     return [
-        SnapshotOut(id=s.id, hotspot=HotspotOut.of(s.hotspot), activeStudents=s.active_students)
-        for s in saved
+        RequestedOut(jobId=r.job_id, hotspotId=r.hotspot_id, status=r.status, cached=r.cached)
+        for r in requested
     ]
+
+
+@router.get("/lectures/{lecture_id}/explanations")
+def get_explanations(
+    lecture_id: uuid.UUID, engine: EngineDep, cfg: GenerationDep, teacher_id: TeacherId
+) -> dict[str, Any]:
+    with engine.connect() as conn:
+        try:
+            load_hotspots(conn, str(lecture_id), str(teacher_id), 8)  # ownership check
+        except LectureNotFound:
+            raise HTTPException(status_code=404, detail="Lecture not found.") from None
+        return {
+            "model": cfg.provider.model,
+            "spentUsd": str(lecture_spend(conn, str(lecture_id))),
+            "capUsd": str(cfg.cost_cap_usd),
+            "items": list_explanations(conn, str(lecture_id)),
+        }
