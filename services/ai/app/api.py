@@ -222,8 +222,8 @@ def regenerate_job(
     return RequestedOut(jobId=r.job_id, hotspotId=r.hotspot_id, status=r.status, cached=r.cached)
 
 
-def _owned_holdout(engine: Engine, lecture_id: uuid.UUID, teacher_id: uuid.UUID) -> bool:
-    """The lecture's study flag, or 404 unless this teacher owns it."""
+def _study_flag_or_404(engine: Engine, lecture_id: uuid.UUID, teacher_id: uuid.UUID) -> bool:
+    """Whether the lecture runs as a study; 404 unless this teacher owns it."""
     with engine.connect() as conn:
         holdout = conn.execute(
             text('SELECT holdout FROM "Lecture" WHERE id = :id AND "teacherId" = :t'),
@@ -236,14 +236,14 @@ def _owned_holdout(engine: Engine, lecture_id: uuid.UUID, teacher_id: uuid.UUID)
 
 @router.get("/lectures/{lecture_id}/dashboard")
 def get_dashboard(lecture_id: uuid.UUID, engine: EngineDep, teacher_id: TeacherId) -> dict[str, Any]:
-    holdout = _owned_holdout(engine, lecture_id, teacher_id)
+    holdout = _study_flag_or_404(engine, lecture_id, teacher_id)
     with engine.connect() as conn:
-        return dashboard(conn, str(lecture_id), holdout)
+        return dashboard(conn, str(lecture_id), str(teacher_id), holdout)
 
 
 @router.get("/lectures/{lecture_id}/export.csv")
 def get_export(lecture_id: uuid.UUID, engine: EngineDep, teacher_id: TeacherId) -> Response:
-    _owned_holdout(engine, lecture_id, teacher_id)
+    _study_flag_or_404(engine, lecture_id, teacher_id)
     with engine.connect() as conn:
         body = export_csv(conn, str(lecture_id))
     log.info("pilot export", extra={"teacher_id": str(teacher_id), "lecture_id": str(lecture_id)})

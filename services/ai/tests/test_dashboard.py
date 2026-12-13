@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import Engine, text
 
 from app.dashboard import _cell
-from tests.test_hotspots_api import headers, seed
+from tests.test_hotspots_api import add_students, headers, mark, seed
 from tests.test_pilot import HOTSPOT, add_region, participant
 
 REJECTED = "00000000-0000-4000-8000-0000000000b1"
@@ -88,6 +88,16 @@ def test_dashboard(client: TestClient, lecture: tuple[str, str]) -> None:
     assert p["students"] == 4 and p["armMismatches"] == 0
     assert p["primary"]["treatment"] == [1, 2] and p["primary"]["control"] == [1, 2]
     assert p["primary"]["diff"] == 0.0 and p["primary"]["resamples"] > 0
+
+
+def test_dashboard_counts_detected_hotspots(client: TestClient, clean_db: Engine) -> None:
+    s = seed(clean_db, code="HSD234")
+    students = add_students(clean_db, s.lecture_id, 3)
+    mark(clean_db, s.slide_ids[1], students, 0.3, 0.4)  # three students, one spot: one hotspot
+    res = client.get(f"/internal/lectures/{s.lecture_id}/dashboard", headers=headers(s.teacher_id))
+    assert res.status_code == 200
+    h = res.json()["hotspots"]
+    assert (h["detected"], h["slides"], h["explained"], h["activeStudents"]) == (1, 1, 0, 3)
 
 
 def test_dashboard_and_export_check_ownership(

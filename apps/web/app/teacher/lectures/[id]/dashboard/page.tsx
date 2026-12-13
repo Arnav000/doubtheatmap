@@ -19,6 +19,7 @@ type Difference = {
 };
 type Dashboard = {
   holdout: boolean;
+  hotspots: { detected: number; slides: number; explained: number; grid: number; activeStudents: number };
   generation: {
     done: number;
     failed: number;
@@ -174,7 +175,11 @@ async function DashboardDetail({ params }: { params: Promise<{ id: string }> }) 
         <>
           <Section title="Generation">
             <div className="grid grid-cols-2 gap-5 sm:grid-cols-5">
-              <Stat label="Hotspots explained" value={data.review.hotspots} />
+              <Stat
+                label="Hotspots"
+                value={data.hotspots.detected}
+                note={`on ${data.hotspots.slides} slide${data.hotspots.slides === 1 ? "" : "s"}, ${data.hotspots.explained} explained`}
+              />
               <Stat
                 label="Success rate"
                 value={pct(data.generation.successRate)}

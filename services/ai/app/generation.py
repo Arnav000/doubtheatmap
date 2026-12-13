@@ -704,13 +704,15 @@ def process_one(engine: Engine, cfg: GenerationConfig) -> bool:
     try:
         _run(engine, cfg, job)
     except Exception:
-        log.exception("generation failed unexpectedly", extra={"job_id": job.id})
+        log.exception(
+            "generation failed unexpectedly", extra={"job_id": job.id, "hotspot_id": job.hotspot_id}
+        )
         try:
             _fail(engine, job, "Something went wrong while generating this. Ask for it again.")
         except Exception:
             # The database is unreachable. The stale lock expires and the job
             # is retried while it has attempts left (EXPIRE_SQL / CLAIM_SQL).
-            log.exception("couldn't mark job failed", extra={"job_id": job.id})
+            log.exception("couldn't mark job failed", extra={"job_id": job.id, "hotspot_id": job.hotspot_id})
     return True
 
 
@@ -734,7 +736,7 @@ def _run(engine: Engine, cfg: GenerationConfig, job: ClaimedJob) -> None:
         image = cfg.fetch_image(ctx.image_url)
         bundle = build_bundle(load_prompt(job.prompt_version), job.context_mode, image, ctx.bbox, ctx.slide)
     except Exception as e:
-        log.exception("couldn't prepare the slide", extra={"job_id": job.id})
+        log.exception("couldn't prepare the slide", extra={"job_id": job.id, "hotspot_id": job.hotspot_id})
         if job.attempts < cfg.max_attempts:
             _requeue(engine, job, f"Couldn't prepare the slide image ({type(e).__name__}).")
         else:

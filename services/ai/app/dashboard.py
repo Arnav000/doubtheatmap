@@ -13,6 +13,7 @@ from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
 from app.generation import review_summary
+from app.lecture_hotspots import load_hotspots
 from app.pilot import analyse, load
 
 # Every query is scoped to one lecture through the explanation's hotspot.
@@ -64,12 +65,18 @@ EXPLANATIONS_SQL = text(
 )
 
 
+# Detected hotspots are counted on the heatmap's default grid.
+HOTSPOT_GRID = 12
+
+
 def _rate(k: int, n: int) -> dict[str, Any]:
     return {"k": k, "n": n, "rate": k / n if n else None}
 
 
-def dashboard(conn: Connection, lecture_id: str, holdout: bool) -> dict[str, Any]:
+def dashboard(conn: Connection, lecture_id: str, teacher_id: str, holdout: bool) -> dict[str, Any]:
     params = {"id": lecture_id}
+    detected = load_hotspots(conn, lecture_id, teacher_id, HOTSPOT_GRID)
+    review = review_summary(conn, lecture_id)
     g = conn.execute(GENERATION_SQL, params).one()._mapping
     finished = g["done"] + g["failed"]
     lat = conn.execute(LATENCY_SQL, params).one()._mapping
@@ -95,6 +102,13 @@ def dashboard(conn: Connection, lecture_id: str, holdout: bool) -> dict[str, Any
         pilot["openArmViews"] = result["open_arm_views"]
     return {
         "holdout": holdout,
+        "hotspots": {
+            "detected": sum(len(hs) for hs in detected.by_slide.values()),
+            "slides": sum(1 for hs in detected.by_slide.values() if hs),
+            "explained": review["hotspots"],
+            "grid": HOTSPOT_GRID,
+            "activeStudents": detected.active_students,
+        },
         "generation": {
             "done": g["done"],
             "failed": g["failed"],
@@ -106,7 +120,7 @@ def dashboard(conn: Connection, lecture_id: str, holdout: bool) -> dict[str, Any
                 "calls": lat["n"],
             },
         },
-        "review": review_summary(conn, lecture_id),
+        "review": review,
         "rejectionReasons": [{"reason": r[0], "count": r[1]} for r in conn.execute(REJECTIONS_SQL, params)],
         "explanations": explanations,
         "totals": {

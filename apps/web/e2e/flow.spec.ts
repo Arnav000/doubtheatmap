@@ -73,7 +73,10 @@ test("a teacher's approved explanation reaches a confused student", async ({ bro
   await s.getByRole("button", { name: "Help with this part of the slide" }).click();
   await expect(s.getByText("among the cases where B happened")).toBeVisible();
 
-  // The teacher's dashboard counts the open.
+  // The teacher's dashboard counts the hotspot and the student's open.
   await t.goto(t.url() + "/dashboard");
-  await expect(t.getByRole("heading", { name: "Pilot dashboard" })).toBeVisible();
+  const stat = (label: string) => t.getByText(label, { exact: true }).locator("xpath=following-sibling::p[1]");
+  await expect(stat("Hotspots")).toHaveText("1");
+  await expect(t.getByText("on 1 slide, 1 explained")).toBeVisible();
+  await expect(stat("Explanations opened")).toHaveText("1");
 });
