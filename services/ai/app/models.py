@@ -85,6 +85,21 @@ class QuizSource(enum.StrEnum):
     teacher_transfer = "teacher_transfer"
 
 
+class ReviewActionType(enum.StrEnum):
+    approve = "approve"
+    edit_approve = "edit_approve"
+    reject = "reject"
+    regenerate = "regenerate"
+
+
+class RejectReason(enum.StrEnum):
+    wrong = "wrong"
+    off_region = "off_region"
+    too_vague = "too_vague"
+    too_advanced = "too_advanced"
+    other = "other"
+
+
 def _ts(nullable: bool = False, default: bool = True) -> Mapped[datetime]:
     return mapped_column(
         DateTime(timezone=True),
@@ -243,6 +258,27 @@ class QuizItem(Base):
     source: Mapped[QuizSource] = mapped_column(
         _pg_enum(QuizSource, "QuizSource"), server_default=text("'ai'")
     )
+    createdAt: Mapped[datetime] = _ts()
+
+
+class ReviewAction(Base):
+    __tablename__ = "ReviewAction"
+
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, server_default=UUID_DEFAULT)
+    teacherId: Mapped[str] = _uuid_fk("Teacher.id")
+    explanationId: Mapped[str | None] = mapped_column(
+        Uuid(as_uuid=False), ForeignKey("Explanation.id", ondelete="CASCADE"), nullable=True
+    )
+    quizItemId: Mapped[str | None] = mapped_column(
+        Uuid(as_uuid=False), ForeignKey("QuizItem.id", ondelete="CASCADE"), nullable=True
+    )
+    action: Mapped[ReviewActionType] = mapped_column(_pg_enum(ReviewActionType, "ReviewActionType"))
+    rejectReason: Mapped[RejectReason | None] = mapped_column(
+        _pg_enum(RejectReason, "RejectReason"), nullable=True
+    )
+    beforeText: Mapped[str | None] = mapped_column(Text, nullable=True)
+    afterText: Mapped[str | None] = mapped_column(Text, nullable=True)
+    editDistance: Mapped[float | None] = mapped_column(Double, nullable=True)
     createdAt: Mapped[datetime] = _ts()
 
 

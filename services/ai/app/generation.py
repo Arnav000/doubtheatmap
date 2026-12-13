@@ -17,7 +17,7 @@ from typing import Any, Literal
 
 from sqlalchemy import Connection, Engine, text
 
-from app.bundle import BBox, ImageFetcher, SlideContext, build_bundle
+from app.bundle import BBox, ImageFetcher, SlideContext, build_bundle, padded
 from app.explain_schema import ExplanationOut, OutputInvalid, parse_output
 from app.lecture_hotspots import choose, insert_snapshot, load_hotspots
 from app.pricing import cost_usd, priced_model
@@ -186,77 +186,211 @@ def _live_job(conn: Connection, key: str) -> tuple[str, str, str] | None:
     return (str(row[0]), str(row[1]), row[2]) if row else None
 
 
-def list_explanations(conn: Connection, lecture_id: str, limit: int = 100) -> list[dict[str, Any]]:
+def owns_lecture(conn: Connection, lecture_id: str, teacher_id: str) -> bool:
+    return (
+        conn.execute(
+            text('SELECT 1 FROM "Lecture" WHERE id = :id AND "teacherId" = :t'),
+            {"id": lecture_id, "t": teacher_id},
+        ).first()
+        is not None
+    )
+
+
+LIST_SQL = text(
+    """SELECT j.id AS job_id, j.status::text AS job_status, j.error AS job_error, j.attempts,
+              j."createdAt" AS created_at, j."contextMode"::text AS context_mode, j.model AS job_model,
+              j."promptVersion" AS prompt_version,
+              h.id AS hotspot_id, s."slideNumber" AS slide_number, s."imageUrl" AS image_url,
+              h.x, h.y, h.w, h.h, h."uniqueStudents" AS unique_students,
+              h."activeStudents" AS active_students, h."markCount" AS mark_count,
+              e.id AS explanation_id, e.status::text AS status, e."regionSummary" AS region_summary,
+              e."likelyConfusion" AS likely_confusion, e.text AS body, e.confidence::text AS confidence,
+              e."needsTeacherAttention" AS attention, e.error, e."tokensIn" AS tokens_in,
+              e."tokensOut" AS tokens_out, e."costUsd" AS cost_usd, e."latencyMs" AS latency_ms,
+              e.model,
+              (SELECT r."editDistance" FROM "ReviewAction" r
+                 WHERE r."explanationId" = e.id AND r.action = 'edit_approve'
+                 ORDER BY r."createdAt" DESC LIMIT 1) AS edit_distance,
+              COALESCE((SELECT json_agg(json_build_object(
+                          'id', q.id, 'position', q.position, 'question', q.question, 'options', q.options,
+                          'answerIndex', q."answerIndex", 'rationale', q.rationale)
+                        ORDER BY q.position)
+                        FROM "QuizItem" q WHERE q."explanationId" = e.id), '[]'::json) AS quiz
+       FROM "GenerationJob" j
+       JOIN "Hotspot" h ON h.id = j."hotspotId"
+       JOIN "Slide" s ON s.id = h."slideId"
+       LEFT JOIN "Explanation" e ON e."jobId" = j.id
+       WHERE s."lectureId" = :id
+       ORDER BY j."createdAt" DESC
+       LIMIT :limit"""
+)
+
+
+def list_explanations(conn: Connection, lecture_id: str, limit: int = 200) -> list[dict[str, Any]]:
     """The lecture's jobs, newest first, each with its hotspot and (when the
     job has run) its explanation and quiz items. Teacher-only data."""
-    rows = conn.execute(
-        text(
-            """SELECT j.id, j.status::text, j.error, j.attempts, j."createdAt", j."contextMode"::text,
-                      j.model, j."promptVersion",
-                      h.id, s."slideNumber", h.x, h.y, h.w, h.h, h."uniqueStudents", h."activeStudents",
-                      h."markCount",
-                      e.id, e.status::text, e."regionSummary", e."likelyConfusion", e.text,
-                      e.confidence::text, e."needsTeacherAttention", e.error, e."tokensIn", e."tokensOut",
-                      e."costUsd", e."latencyMs", e.model,
-                      COALESCE((SELECT json_agg(json_build_object(
-                                  'position', q.position, 'question', q.question, 'options', q.options,
-                                  'answerIndex', q."answerIndex", 'rationale', q.rationale)
-                                ORDER BY q.position)
-                                FROM "QuizItem" q WHERE q."explanationId" = e.id), '[]'::json)
-               FROM "GenerationJob" j
-               JOIN "Hotspot" h ON h.id = j."hotspotId"
-               JOIN "Slide" s ON s.id = h."slideId"
-               LEFT JOIN "Explanation" e ON e."jobId" = j.id
-               WHERE s."lectureId" = :id
-               ORDER BY j."createdAt" DESC
-               LIMIT :limit"""
-        ),
-        {"id": lecture_id, "limit": limit},
-    ).all()
     items = []
-    for r in rows:
+    for row in conn.execute(LIST_SQL, {"id": lecture_id, "limit": limit}):
+        r = row._mapping
+        bbox = BBox(r["x"], r["y"], r["w"], r["h"])
+        crop = padded(bbox)
         explanation = None
-        if r[17] is not None:
+        if r["explanation_id"] is not None:
             explanation = {
-                "id": str(r[17]),
-                "status": r[18],
-                "regionSummary": r[19],
-                "likelyConfusion": r[20],
-                "text": r[21],
-                "confidence": r[22],
-                "needsTeacherAttention": r[23],
-                "error": r[24],
-                "tokensIn": r[25],
-                "tokensOut": r[26],
-                "costUsd": str(r[27]),
-                "latencyMs": r[28],
-                "model": r[29],
-                "quiz": r[30],
+                "id": str(r["explanation_id"]),
+                "status": r["status"],
+                "regionSummary": r["region_summary"],
+                "likelyConfusion": r["likely_confusion"],
+                "text": r["body"],
+                "confidence": r["confidence"],
+                "needsTeacherAttention": r["attention"],
+                "error": r["error"],
+                "tokensIn": r["tokens_in"],
+                "tokensOut": r["tokens_out"],
+                "costUsd": str(r["cost_usd"]),
+                "latencyMs": r["latency_ms"],
+                "model": r["model"],
+                # Distance of the current text from the model's, if a teacher edited it.
+                "editDistance": r["edit_distance"],
+                "quiz": r["quiz"],
             }
         items.append(
             {
                 "job": {
-                    "id": str(r[0]),
-                    "status": r[1],
-                    "error": r[2],
-                    "attempts": r[3],
-                    "createdAt": r[4].isoformat(),
-                    "contextMode": r[5],
-                    "model": r[6],
-                    "promptVersion": r[7],
+                    "id": str(r["job_id"]),
+                    "status": r["job_status"],
+                    "error": r["job_error"],
+                    "attempts": r["attempts"],
+                    "createdAt": r["created_at"].isoformat(),
+                    "contextMode": r["context_mode"],
+                    "model": r["job_model"],
+                    "promptVersion": r["prompt_version"],
                 },
                 "hotspot": {
-                    "id": str(r[8]),
-                    "slideNumber": r[9],
-                    "bbox": {"x": r[10], "y": r[11], "w": r[12], "h": r[13]},
-                    "uniqueStudents": r[14],
-                    "activeStudents": r[15],
-                    "markCount": r[16],
+                    "id": str(r["hotspot_id"]),
+                    "slideNumber": r["slide_number"],
+                    "imageUrl": r["image_url"],
+                    "bbox": {"x": bbox.x, "y": bbox.y, "w": bbox.w, "h": bbox.h},
+                    # The region the model was shown (bbox + padding), for the review panel.
+                    "crop": {"x": crop.x, "y": crop.y, "w": crop.w, "h": crop.h},
+                    "uniqueStudents": r["unique_students"],
+                    "activeStudents": r["active_students"],
+                    "markCount": r["mark_count"],
                 },
                 "explanation": explanation,
             }
         )
     return items
+
+
+SUMMARY_SQL = text(
+    """SELECT
+         -- Distinct regions, not snapshots: asking twice for one spot is one hotspot.
+         (SELECT count(DISTINCT (h."slideId", h.x, h.y, h.w, h.h)) FROM "GenerationJob" j
+            JOIN "Hotspot" h ON h.id = j."hotspotId" JOIN "Slide" s ON s.id = h."slideId"
+            WHERE s."lectureId" = :id) AS hotspots,
+         count(*) FILTER (WHERE e.status <> 'failed') AS generated,
+         count(*) FILTER (WHERE e.status = 'approved') AS approved,
+         count(*) FILTER (WHERE e.status = 'rejected') AS rejected,
+         count(*) FILTER (WHERE e.status = 'failed') AS failed,
+         avg(COALESCE(last_edit.d, 0)) FILTER (WHERE e.status = 'approved') AS mean_edit_distance,
+         count(last_edit.d) FILTER (WHERE e.status = 'approved') AS edited
+       FROM "Explanation" e
+       JOIN "Hotspot" h ON h.id = e."hotspotId"
+       JOIN "Slide" s ON s.id = h."slideId"
+       LEFT JOIN LATERAL (
+         SELECT r."editDistance" AS d FROM "ReviewAction" r
+         WHERE r."explanationId" = e.id AND r.action = 'edit_approve'
+         ORDER BY r."createdAt" DESC LIMIT 1
+       ) last_edit ON true
+       WHERE s."lectureId" = :id"""
+)
+
+
+def review_summary(conn: Connection, lecture_id: str) -> dict[str, Any]:
+    """The lecture summary card. Counts are of current statuses, so a draft
+    approved and later rejected counts once, as rejected.
+
+    - approvalRate: approved / (approved + rejected), null before any review.
+    - meanEditDistance: over approved drafts, the distance of the approved text
+      from the model's (0 when approved unedited). Computed in TS at edit time.
+    """
+    r = conn.execute(SUMMARY_SQL, {"id": lecture_id}).one()._mapping
+    reviewed = r["approved"] + r["rejected"]
+    mean = r["mean_edit_distance"]
+    return {
+        "hotspots": r["hotspots"],
+        "generated": r["generated"],
+        "approved": r["approved"],
+        "rejected": r["rejected"],
+        "failed": r["failed"],
+        "approvalRate": r["approved"] / reviewed if reviewed else None,
+        "meanEditDistance": float(mean) if mean is not None else None,
+        "edited": r["edited"],
+        "costUsd": str(lecture_spend(conn, lecture_id)),
+    }
+
+
+class JobBusy(Exception):
+    pass
+
+
+def regenerate(engine: Engine, cfg: GenerationConfig, teacher_id: str, job_id: str) -> Requested:
+    """A new job for the same frozen hotspot as a finished one (done or failed).
+
+    The key is derived from the source job, so a double-click reuses the new
+    job, and regenerating that one again gets a key of its own. When the source
+    has an explanation, the "regenerate" ReviewAction is written in the same
+    transaction as the new job. A job that failed before calling the model has
+    no explanation: that's a retry, not a review, and logs nothing.
+    """
+    model, version = cfg.provider.model, cfg.prompt_version
+    with engine.begin() as conn:
+        src = conn.execute(
+            text(
+                """SELECT j.id, j."hotspotId", j."contextMode"::text, j."cacheKey", j.status::text,
+                          s."lectureId", e.id
+                   FROM "GenerationJob" j
+                   JOIN "Hotspot" h ON h.id = j."hotspotId"
+                   JOIN "Slide" s ON s.id = h."slideId"
+                   JOIN "Lecture" l ON l.id = s."lectureId"
+                   LEFT JOIN "Explanation" e ON e."jobId" = j.id
+                   WHERE j.id = :id AND l."teacherId" = :t"""
+            ),
+            {"id": job_id, "t": teacher_id},
+        ).first()
+        if src is None:
+            raise LookupError("job not found")
+        _, hotspot_id, mode, source_key, status, lecture_id, explanation_id = src
+        if status in ("queued", "running"):
+            raise JobBusy("This draft is still being generated.")
+        if lecture_spend(conn, str(lecture_id)) >= cfg.cost_cap_usd:
+            raise BudgetReached(budget_message(cfg.cost_cap_usd))
+
+        key = hashlib.sha256(f"{source_key}:regenerate:{job_id}:{model}:{version}".encode()).hexdigest()
+        new_id = conn.execute(
+            text(
+                """INSERT INTO "GenerationJob"
+                   ("hotspotId", "contextMode", model, "promptVersion", "cacheKey")
+                   VALUES (:h, CAST(:mode AS "ContextMode"), :model, :version, :key)
+                   ON CONFLICT ("cacheKey") WHERE "status" <> 'failed' DO NOTHING
+                   RETURNING id"""
+            ),
+            {"h": hotspot_id, "mode": mode, "model": model, "version": version, "key": key},
+        ).scalar()
+        if new_id is None:  # asked already (double-click): reuse, log nothing new
+            existing = _live_job(conn, key)
+            assert existing is not None
+            return Requested(existing[0], existing[1], existing[2], cached=True)
+        if explanation_id is not None:
+            conn.execute(
+                text(
+                    """INSERT INTO "ReviewAction" ("teacherId", "explanationId", action)
+                       VALUES (:t, :e, 'regenerate')"""
+                ),
+                {"t": teacher_id, "e": explanation_id},
+            )
+        return Requested(str(new_id), str(hotspot_id), "queued", cached=False)
 
 
 # --- The worker ---

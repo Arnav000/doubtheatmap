@@ -1,9 +1,16 @@
 // Shapes returned by the AI service's explanation routes (services/ai/app/api.py
 // and generation.py), passed through unchanged to the browser. Types only, so
-// client components can import them. Teacher-only: none of this reaches students.
+// client components can import them (plus a few constants shared with lib/review.ts). Teacher-only: none of this reaches students.
 
 export const CONTEXT_MODES = ["crop_only", "crop_full", "crop_full_neighbours"] as const;
 export type ContextMode = (typeof CONTEXT_MODES)[number];
+
+export const REJECT_REASONS = ["wrong", "off_region", "too_vague", "too_advanced", "other"] as const;
+export type RejectReason = (typeof REJECT_REASONS)[number];
+
+/** Same limit and word rule as the model's output (services/ai/app/explain_schema.py). */
+export const MAX_EXPLANATION_WORDS = 120;
+export const wordCount = (text: string) => text.match(/\S+/g)?.length ?? 0;
 
 export type JobStatus = "queued" | "running" | "done" | "failed";
 
@@ -16,6 +23,7 @@ export interface ExplanationRequested {
 }
 
 export interface QuizItemDraft {
+  id: string;
   position: number;
   question: string;
   options: string[];
@@ -38,6 +46,8 @@ export interface ExplanationDraft {
   costUsd: string;
   latencyMs: number;
   model: string;
+  /** Distance of the current text from the model's (0 to 1), if a teacher edited it. */
+  editDistance: number | null;
   quiz: QuizItemDraft[];
 }
 
@@ -55,7 +65,10 @@ export interface ExplanationItem {
   hotspot: {
     id: string;
     slideNumber: number;
-    bbox: { x: number; y: number; w: number; h: number };
+    imageUrl: string;
+    bbox: Box;
+    /** The region the model was shown: bbox plus padding, clamped to the slide. */
+    crop: Box;
     uniqueStudents: number;
     activeStudents: number;
     markCount: number;
@@ -64,10 +77,33 @@ export interface ExplanationItem {
   explanation: ExplanationDraft | null;
 }
 
+export interface Box {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface ReviewSummary {
+  /** Distinct regions that had a draft requested. */
+  hotspots: number;
+  generated: number;
+  approved: number;
+  rejected: number;
+  failed: number;
+  /** approved / (approved + rejected); null before any review. */
+  approvalRate: number | null;
+  /** Mean over approved drafts of the distance from the model's text (0 = unedited). */
+  meanEditDistance: number | null;
+  edited: number;
+  costUsd: string;
+}
+
 export interface LectureExplanations {
   model: string;
   spentUsd: string;
   capUsd: string;
+  summary: ReviewSummary;
   items: ExplanationItem[];
 }
 

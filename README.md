@@ -2,9 +2,9 @@
 
 Students mark the parts of each lecture slide that confused them. The teacher sees a heatmap of the class. In later phases, a vision model drafts explanations for the worst hotspots. The teacher reviews each draft before any student sees it, and every result is measured.
 
-> **Status:** Phase 3 (explanation drafts) of 8. See [`docs/SPEC.md`](docs/SPEC.md) for the plan and [`docs/decisions.md`](docs/decisions.md) for why things are built the way they are.
+> **Status:** Phase 4 (teacher review) of 8. See [`docs/SPEC.md`](docs/SPEC.md) for the plan and [`docs/decisions.md`](docs/decisions.md) for why things are built the way they are.
 
-## What works today (Phases 0 to 3)
+## What works today (Phases 0 to 4)
 
 - **Teacher accounts:** sign up, log in and log out.
   - Passwords are hashed with bcrypt.
@@ -24,10 +24,14 @@ Students mark the parts of each lecture slide that confused them. The teacher se
   - Each hotspot shows its unique students and marks, including students who marked the whole slide.
   - If the AI service is down, the heatmap keeps working and the hotspot panel says so.
 - **Explanation drafts** (with `AI_EXPLAIN_ENABLED=true`): "Explain this" freezes a hotspot and queues a job. A worker crops the region, calls the configured vision model (Claude or Gemini) and stores a draft: what the region shows, the likely confusion, an explanation of at most 120 words, and a 2-question quiz.
-  - Drafts are shown only to the teacher. Students see nothing AI-generated (approving drafts is Phase 4).
+  - Drafts are shown only to the teacher. Students see nothing AI-generated yet (that's Phase 6).
   - Output is validated strictly, with one repair attempt. Refusals and invalid output are stored as failed drafts, with the raw output.
   - Identical requests reuse the earlier job instead of calling the model again.
   - Every call's tokens, cost and latency are recorded. Spend is capped per lecture ($2 by default), and the teacher sees it against the cap.
+- **Teacher review:** one panel per hotspot, showing the crop the model saw, the draft, the quiz and the model's confidence. Drafts the model flagged for attention are highlighted.
+  - **Approve, edit then approve, reject** (with a reason), or **regenerate**. Earlier attempts stay available under the newest.
+  - Every action is logged. Edits store the model's text, the final text and a normalised edit distance.
+  - A summary card shows hotspots, drafts generated, approved, rejected, approval rate, mean edit distance and AI cost.
 
 > **Not yet verified against a real model:** generation runs end to end locally with a fake model (and the UI was checked that way), and both provider adapters are tested against fake SDK clients. No call to a real Claude or Gemini API has been made yet.
 

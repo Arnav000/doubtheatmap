@@ -157,3 +157,38 @@ The crop is the bbox plus 10% padding on each side, clamped to the slide. It's r
 - PyMuPDF was already a dependency (text extraction), so no imaging library was added.
 - A whole-slide hotspot sends one image, not the same slide twice.
 - The image is downloaded when the teacher asks, to compute the cache key. The proxy allows 30 s for that request.
+
+## Phase 4
+
+**D-032: Review lives in Next.js; regenerating lives in the AI service.**
+Approve, edit and reject are plain teacher writes, so they're Next.js route handlers using Prisma (`lib/review.ts`). Regenerate creates a generation job, so it's an AI service endpoint (`POST /internal/jobs/{id}/regenerate`), proxied like the others. Every review route is behind `AI_EXPLAIN_ENABLED`.
+- Each review is one transaction. It locks the explanation row with an ownership join (`SELECT … FOR UPDATE OF e`) before reading anything, then updates the explanation, its quiz items and the `ReviewAction` rows together. Another teacher's draft is a 404, and two tabs can't interleave edits.
+- Allowed transitions: approve from draft or rejected; reject from draft or approved; edit from draft, rejected or approved. Re-review is allowed and every action is logged. A failed draft can only be regenerated.
+
+**D-033: One approved draft per hotspot snapshot.**
+A partial unique index (`Explanation(hotspotId) WHERE status = 'approved'`) enforces it. Approving a second draft of the same hotspot returns 409: "Reject that one first". A test pins the race: two simultaneous approvals, exactly one wins.
+- The rule is per snapshot. Two snapshots of the same region (for example, asked for in two context modes) can each have an approved draft. Phase 6 has to choose which one students see.
+
+**D-034: Teacher edits follow the model's rules, and edit distance measures change from the model's text.**
+An edited explanation is at most 120 words, counted the same way as for the model, with 2 questions of 4 distinct options each. Breaking a rule is a 400 with the reason, not a database error.
+- `beforeText` of every edit is the model's original text, not the previous edit. So `editDistance` (normalised Levenshtein: distance ÷ longer length, 0 to 1) always means "how far is the approved text from what the AI wrote", however many times a teacher edits it.
+- Quiz items are logged separately, one row per changed item, over a canonical text form (question, options with the answer marked, rationale).
+- Levenshtein is implemented once, in TypeScript, at edit time. The AI service's summary reads the stored values and doesn't recompute them.
+
+**D-035: Regenerate is keyed on the job, and is logged in the AI service.**
+Regenerate takes a finished job (done or failed) and queues a new job for the same frozen hotspot. No new snapshot is taken, so the hotspot's counts stay those the teacher asked about. The key is `sha256(source key : regenerate : source job : model : prompt version)`.
+- A double-click reuses the new job. Regenerating the regenerated draft gets a key of its own.
+- The `regenerate` ReviewAction is written in the same transaction as the job. On a double-click (a cache hit), no second row is written.
+- A job that failed before the model was called has no explanation. Regenerating it is a retry, not a review, so no row is written.
+- The cost cap applies, as for any request.
+
+**D-036: The summary counts current states.**
+The summary card counts current states:
+- **Hotspots:** distinct regions that had a draft requested.
+- **Generated:** drafts that aren't failed.
+- **Approved and rejected:** current statuses.
+- **Approval rate:** approved ÷ (approved + rejected). Since re-review is allowed, actions aren't counted.
+- **Mean edit:** the mean over approved drafts of the distance from the model's text, with 0 for drafts approved unedited.
+- **AI cost:** as in D-026.
+
+The review panel shows the crop the model was given. The AI service sends the padded bbox, so the padding isn't re-implemented in the browser.

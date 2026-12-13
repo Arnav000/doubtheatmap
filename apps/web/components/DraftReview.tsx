@@ -1,0 +1,414 @@
+"use client";
+
+import { useState } from "react";
+import {
+  MAX_EXPLANATION_WORDS,
+  REJECT_REASONS,
+  wordCount,
+  type Box,
+  type ExplanationItem,
+  type QuizItemDraft,
+  type RejectReason,
+} from "@/lib/explanations";
+
+export function usd(value: string): string {
+  const n = Number(value);
+  return n < 0.01 && n > 0 ? `$${n.toFixed(4)}` : `$${n.toFixed(2)}`;
+}
+
+const MODE_LABEL: Record<string, string> = {
+  crop_only: "region only",
+  crop_full: "region + slide",
+  crop_full_neighbours: "region + slide + neighbours",
+};
+
+const REASON_LABEL: Record<RejectReason, string> = {
+  wrong: "Wrong",
+  off_region: "About the wrong part of the slide",
+  too_vague: "Too vague",
+  too_advanced: "Too advanced",
+  other: "Other",
+};
+
+const STATUS_BADGE: Record<string, [string, string]> = {
+  draft: ["Draft", "bg-ink/5 text-ink-muted"],
+  approved: ["Approved", "bg-accent/10 text-accent"],
+  rejected: ["Rejected", "bg-danger/10 text-danger"],
+};
+
+/** One generation attempt for a hotspot, with the review actions. */
+export function DraftReview({
+  item,
+  onChanged,
+  compact = false,
+}: {
+  item: ExplanationItem;
+  onChanged: () => void;
+  compact?: boolean;
+}) {
+  const { job, hotspot, explanation: e } = item;
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const [mode, setMode] = useState<"view" | "edit" | "reject">("view");
+
+  async function send(url: string, body?: unknown): Promise<boolean> {
+    setBusy(true);
+    setMessage("");
+    try {
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+      const data = (await res.json().catch(() => null)) as { error?: string; cached?: boolean } | null;
+      if (!res.ok) {
+        setMessage(data?.error ?? "Something went wrong. Try again.");
+        return false;
+      }
+      if (data?.cached) setMessage("A new draft was already requested for this one.");
+      onChanged();
+      return true;
+    } catch {
+      setMessage("Couldn't reach the server. Try again.");
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const review = (body: unknown) => send(`/api/teacher/explanations/${e!.id}/review`, body);
+  const regenerate = () => send(`/api/teacher/jobs/${job.id}/regenerate`);
+  const heading = `Slide ${hotspot.slideNumber} · ${hotspot.uniqueStudents} of ${hotspot.activeStudents} students`;
+  const finished = job.status === "done" || job.status === "failed";
+  const reviewable = e && e.status !== "failed";
+
+  return (
+    <div className={`px-4 py-3 ${e?.needsTeacherAttention && reviewable ? "border-l-4 border-heat-hot" : ""}`}>
+      <div className="flex flex-wrap items-start gap-4">
+        {!compact && <Crop imageUrl={hotspot.imageUrl} crop={hotspot.crop} bbox={hotspot.bbox} />}
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-sm font-medium text-ink">{compact ? `Attempt from ${time(job.createdAt)}` : heading}</p>
+            {reviewable && (
+              <span className="flex flex-wrap gap-1.5 text-[11px] font-medium">
+                <span className={`rounded-full px-2 py-0.5 ${STATUS_BADGE[e.status][1]}`}>
+                  {STATUS_BADGE[e.status][0]} · not shown to students
+                </span>
+                {e.editDistance !== null && (
+                  <span className="rounded-full bg-ink/5 px-2 py-0.5 text-ink-muted">
+                    Edited ({Math.round(e.editDistance * 100)}% changed)
+                  </span>
+                )}
+                <span className="rounded-full bg-ink/5 px-2 py-0.5 text-ink-muted">{e.confidence} confidence</span>
+              </span>
+            )}
+          </div>
+
+          {!finished && (
+            <p role="status" className="mt-1 text-xs text-ink-muted">
+              {job.status === "queued" ? "Waiting to generate…" : "Generating…"}
+              {job.attempts > 1 && job.error ? ` Retrying after: ${job.error}` : ""}
+            </p>
+          )}
+
+          {finished && !reviewable && (
+            <p className="mt-1 text-xs text-danger">
+              Couldn&rsquo;t generate: {e?.error ?? job.error ?? "unknown error"}
+            </p>
+          )}
+
+          {reviewable && e.needsTeacherAttention && (
+            <p className="mt-2 rounded-md bg-heat-hot/10 px-2 py-1 text-xs font-medium text-heat-hot">
+              The model flagged this for your attention: it may have misread the region. Check it carefully.
+            </p>
+          )}
+
+          {reviewable && mode === "edit" ? (
+            <EditForm
+              text={e.text ?? ""}
+              quiz={e.quiz}
+              busy={busy}
+              onCancel={() => setMode("view")}
+              onSave={async (text, quiz) => {
+                if (await review({ action: "edit_approve", text, quiz })) setMode("view");
+              }}
+            />
+          ) : (
+            reviewable && <DraftContent item={item} />
+          )}
+
+          {finished && mode !== "edit" && (
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              {reviewable && e.status !== "approved" && (
+                <button
+                  disabled={busy}
+                  onClick={() => void review({ action: "approve" })}
+                  className="rounded-full bg-accent px-3 py-1 text-xs font-medium text-white hover:bg-accent-dark disabled:opacity-50"
+                >
+                  Approve
+                </button>
+              )}
+              {reviewable && (
+                <button
+                  disabled={busy}
+                  onClick={() => setMode("edit")}
+                  className="rounded-full border border-accent px-3 py-1 text-xs font-medium text-accent hover:bg-accent/10 disabled:opacity-50"
+                >
+                  {e.status === "approved" ? "Edit" : "Edit, then approve"}
+                </button>
+              )}
+              {reviewable && e.status !== "rejected" && mode !== "reject" && (
+                <button
+                  disabled={busy}
+                  onClick={() => setMode("reject")}
+                  className="rounded-full border border-line px-3 py-1 text-xs text-ink-muted hover:text-danger disabled:opacity-50"
+                >
+                  Reject
+                </button>
+              )}
+              <button
+                disabled={busy}
+                onClick={() => void regenerate()}
+                className="rounded-full border border-line px-3 py-1 text-xs text-ink-muted hover:text-ink disabled:opacity-50"
+              >
+                {reviewable ? "Regenerate" : "Try again"}
+              </button>
+            </div>
+          )}
+
+          {mode === "reject" && (
+            <RejectForm
+              busy={busy}
+              onCancel={() => setMode("view")}
+              onReject={async (reason) => {
+                if (await review({ action: "reject", reason })) setMode("view");
+              }}
+            />
+          )}
+
+          {message && (
+            <p role="status" className="mt-2 text-xs text-danger">
+              {message}
+            </p>
+          )}
+          {e && <Meta item={item} />}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const time = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+/** The region the model saw (bbox plus padding), with the hotspot outlined. */
+function Crop({ imageUrl, crop, bbox }: { imageUrl: string; crop: Box; bbox: Box }) {
+  const [ratio, setRatio] = useState(16 / 9); // slide width ÷ height, corrected once the image loads
+  return (
+    <div
+      className="relative w-56 shrink-0 overflow-hidden rounded-md border border-line bg-ink/5"
+      style={{ aspectRatio: `${crop.w * ratio} / ${crop.h}` }}
+    >
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src={imageUrl}
+        alt={`The marked region of slide, as the model saw it`}
+        onLoad={(ev) => setRatio(ev.currentTarget.naturalWidth / ev.currentTarget.naturalHeight || 16 / 9)}
+        className="absolute max-w-none"
+        style={{
+          width: `${100 / crop.w}%`,
+          left: `${(-crop.x / crop.w) * 100}%`,
+          top: `${(-crop.y / crop.h) * 100}%`,
+        }}
+      />
+      <div
+        aria-hidden
+        className="absolute rounded-sm border-2 border-heat-hot"
+        style={{
+          left: `${((bbox.x - crop.x) / crop.w) * 100}%`,
+          top: `${((bbox.y - crop.y) / crop.h) * 100}%`,
+          width: `${(bbox.w / crop.w) * 100}%`,
+          height: `${(bbox.h / crop.h) * 100}%`,
+        }}
+      />
+    </div>
+  );
+}
+
+function DraftContent({ item }: { item: ExplanationItem }) {
+  const e = item.explanation!;
+  return (
+    <>
+      <dl className="mt-2 space-y-1 text-xs text-ink-muted">
+        <div>
+          <dt className="inline font-medium text-ink">Region: </dt>
+          <dd className="inline">{e.regionSummary}</dd>
+        </div>
+        <div>
+          <dt className="inline font-medium text-ink">Likely confusion: </dt>
+          <dd className="inline">{e.likelyConfusion}</dd>
+        </div>
+      </dl>
+      <p className="mt-3 text-sm leading-relaxed text-ink">{e.text}</p>
+      <ol className="mt-3 space-y-3">
+        {e.quiz.map((q) => (
+          <li key={q.id} className="text-sm">
+            <p className="font-medium text-ink">
+              Q{q.position + 1}. {q.question}
+            </p>
+            <ul className="mt-1 grid gap-1 sm:grid-cols-2">
+              {q.options.map((option, i) => (
+                <li
+                  key={i}
+                  className={`rounded-md border px-2 py-1 text-xs ${
+                    i === q.answerIndex ? "border-accent bg-accent/5 text-ink" : "border-line text-ink-muted"
+                  }`}
+                >
+                  {i === q.answerIndex && <span className="sr-only">Correct answer: </span>}
+                  {option}
+                </li>
+              ))}
+            </ul>
+            <p className="mt-1 text-xs text-ink-faint">{q.rationale}</p>
+          </li>
+        ))}
+      </ol>
+    </>
+  );
+}
+
+function EditForm({
+  text: initialText,
+  quiz: initialQuiz,
+  busy,
+  onCancel,
+  onSave,
+}: {
+  text: string;
+  quiz: QuizItemDraft[];
+  busy: boolean;
+  onCancel: () => void;
+  onSave: (text: string, quiz: Omit<QuizItemDraft, "position">[]) => Promise<void>;
+}) {
+  const [text, setText] = useState(initialText);
+  const [quiz, setQuiz] = useState(initialQuiz);
+  const words = wordCount(text);
+  const tooLong = words > MAX_EXPLANATION_WORDS;
+  const update = (id: string, change: Partial<QuizItemDraft>) =>
+    setQuiz((qs) => qs.map((q) => (q.id === id ? { ...q, ...change } : q)));
+  const input = "w-full rounded-md border border-line bg-surface px-2 py-1 text-sm text-ink";
+
+  return (
+    <form
+      className="mt-3 space-y-4"
+      onSubmit={(ev) => {
+        ev.preventDefault();
+        void onSave(
+          text,
+          quiz.map(({ id, question, options, answerIndex, rationale }) => ({ id, question, options, answerIndex, rationale })),
+        );
+      }}
+    >
+      <label className="block text-xs font-medium text-ink">
+        Explanation
+        <textarea value={text} onChange={(ev) => setText(ev.target.value)} rows={5} className={`mt-1 ${input}`} />
+        <span className={`mt-0.5 block font-normal ${tooLong ? "text-danger" : "text-ink-faint"}`}>
+          {words} / {MAX_EXPLANATION_WORDS} words
+        </span>
+      </label>
+      {quiz.map((q) => (
+        <fieldset key={q.id} className="space-y-1.5 rounded-md border border-line p-3">
+          <legend className="px-1 text-xs font-medium text-ink">Question {q.position + 1}</legend>
+          <input aria-label="Question" value={q.question} onChange={(ev) => update(q.id, { question: ev.target.value })} className={input} />
+          {q.options.map((option, i) => (
+            <div key={i} className="flex items-center gap-2">
+              <input
+                type="radio"
+                name={`answer-${q.id}`}
+                aria-label={`Option ${i + 1} is correct`}
+                checked={q.answerIndex === i}
+                onChange={() => update(q.id, { answerIndex: i })}
+              />
+              <input
+                aria-label={`Option ${i + 1}`}
+                value={option}
+                onChange={(ev) => update(q.id, { options: q.options.map((o, j) => (j === i ? ev.target.value : o)) })}
+                className={input}
+              />
+            </div>
+          ))}
+          <input
+            aria-label="Why the answer is right"
+            value={q.rationale}
+            onChange={(ev) => update(q.id, { rationale: ev.target.value })}
+            className={input}
+          />
+        </fieldset>
+      ))}
+      <p className="text-xs text-ink-faint">The radio button marks the correct option.</p>
+      <div className="flex gap-2">
+        <button
+          type="submit"
+          disabled={busy || tooLong}
+          className="rounded-full bg-accent px-3 py-1 text-xs font-medium text-white hover:bg-accent-dark disabled:opacity-50"
+        >
+          Save and approve
+        </button>
+        <button type="button" onClick={onCancel} className="rounded-full border border-line px-3 py-1 text-xs text-ink-muted">
+          Cancel
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function RejectForm({
+  busy,
+  onCancel,
+  onReject,
+}: {
+  busy: boolean;
+  onCancel: () => void;
+  onReject: (reason: RejectReason) => Promise<void>;
+}) {
+  const [reason, setReason] = useState<RejectReason>("wrong");
+  return (
+    <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+      <label className="flex items-center gap-2 text-ink">
+        Why?
+        <select
+          value={reason}
+          onChange={(ev) => setReason(ev.target.value as RejectReason)}
+          className="rounded-md border border-line bg-surface px-2 py-1 text-ink"
+        >
+          {REJECT_REASONS.map((r) => (
+            <option key={r} value={r}>
+              {REASON_LABEL[r]}
+            </option>
+          ))}
+        </select>
+      </label>
+      <button
+        disabled={busy}
+        onClick={() => void onReject(reason)}
+        className="rounded-full bg-danger px-3 py-1 font-medium text-white disabled:opacity-50"
+      >
+        Reject
+      </button>
+      <button onClick={onCancel} className="rounded-full border border-line px-3 py-1 text-ink-muted">
+        Cancel
+      </button>
+    </div>
+  );
+}
+
+function Meta({ item }: { item: ExplanationItem }) {
+  const e = item.explanation;
+  if (!e) return null;
+  return (
+    <p className="mt-3 text-[11px] text-ink-faint">
+      {e.model} · {MODE_LABEL[item.job.contextMode] ?? item.job.contextMode} · {item.job.promptVersion} ·{" "}
+      {e.tokensIn.toLocaleString()} in / {e.tokensOut.toLocaleString()} out · {usd(e.costUsd)} ·{" "}
+      {(e.latencyMs / 1000).toFixed(1)} s
+    </p>
+  );
+}

@@ -8,5 +8,8 @@ export default defineConfig({
   test: {
     include: ["tests/**/*.test.ts"],
     environment: "node",
+    // The *.db.test.ts files share one database and each empties it first,
+    // so test files run one at a time. (The whole suite takes seconds.)
+    fileParallelism: false,
   },
 });

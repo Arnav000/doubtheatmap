@@ -21,12 +21,16 @@ from app.generation import (
     BudgetReached,
     ContextModeName,
     GenerationConfig,
+    JobBusy,
     lecture_spend,
     list_explanations,
+    owns_lecture,
+    regenerate,
     request_explanations,
+    review_summary,
 )
 from app.hotspots import Hotspot, threshold
-from app.lecture_hotspots import GRID_SIZES, HotspotGone, LectureNotFound, lecture_hotspots, load_hotspots
+from app.lecture_hotspots import GRID_SIZES, HotspotGone, LectureNotFound, lecture_hotspots
 
 log = logging.getLogger(__name__)
 
@@ -182,13 +186,29 @@ def get_explanations(
     lecture_id: uuid.UUID, engine: EngineDep, cfg: GenerationDep, teacher_id: TeacherId
 ) -> dict[str, Any]:
     with engine.connect() as conn:
-        try:
-            load_hotspots(conn, str(lecture_id), str(teacher_id), 8)  # ownership check
-        except LectureNotFound:
-            raise HTTPException(status_code=404, detail="Lecture not found.") from None
+        if not owns_lecture(conn, str(lecture_id), str(teacher_id)):
+            raise HTTPException(status_code=404, detail="Lecture not found.")
         return {
             "model": cfg.provider.model,
             "spentUsd": str(lecture_spend(conn, str(lecture_id))),
             "capUsd": str(cfg.cost_cap_usd),
+            "summary": review_summary(conn, str(lecture_id)),
             "items": list_explanations(conn, str(lecture_id)),
         }
+
+
+@router.post("/jobs/{job_id}/regenerate", status_code=201)
+def regenerate_job(
+    job_id: uuid.UUID, engine: EngineDep, cfg: GenerationDep, teacher_id: TeacherId
+) -> RequestedOut:
+    try:
+        r = regenerate(engine, cfg, str(teacher_id), str(job_id))
+    except LookupError:
+        raise HTTPException(status_code=404, detail="Job not found.") from None
+    except (JobBusy, BudgetReached) as e:
+        raise HTTPException(status_code=409, detail=str(e)) from None
+    log.info(
+        "regeneration requested",
+        extra={"teacher_id": str(teacher_id), "source_job_id": str(job_id), "cached": r.cached},
+    )
+    return RequestedOut(jobId=r.job_id, hotspotId=r.hotspot_id, status=r.status, cached=r.cached)

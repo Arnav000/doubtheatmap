@@ -64,6 +64,7 @@ model Teacher {
   passwordHash String
   createdAt    DateTime  @default(now()) @db.Timestamptz(3)
   lectures     Lecture[]
+  reviews      ReviewAction[]
 }
 
 model Lecture {
@@ -213,6 +214,7 @@ model Explanation {
   latencyMs             Int
   createdAt             DateTime      @default(now()) @db.Timestamptz(3)
   quizItems             QuizItem[]
+  reviews               ReviewAction[]
 
   @@index([hotspotId])
 }
@@ -232,7 +234,46 @@ model QuizItem {
   source        QuizSource    @default(ai)
   createdAt     DateTime      @default(now()) @db.Timestamptz(3)
 
+  reviews       ReviewAction[]
+
   @@unique([explanationId, position])
+}
+
+enum ReviewActionType {
+  approve
+  edit_approve
+  reject
+  regenerate
+}
+
+enum RejectReason {
+  wrong
+  off_region
+  too_vague
+  too_advanced
+  other
+}
+
+// Phase 4: every teacher review action, for the edit/approval metrics.
+// Exactly one of explanationId / quizItemId is set (CHECK in the migration).
+model ReviewAction {
+  id            String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  teacherId     String           @db.Uuid
+  teacher       Teacher          @relation(fields: [teacherId], references: [id], onDelete: Cascade)
+  explanationId String?          @db.Uuid
+  explanation   Explanation?     @relation(fields: [explanationId], references: [id], onDelete: Cascade)
+  quizItemId    String?          @db.Uuid
+  quizItem      QuizItem?        @relation(fields: [quizItemId], references: [id], onDelete: Cascade)
+  action        ReviewActionType
+  rejectReason  RejectReason?
+  beforeText    String?
+  afterText     String?
+  // Normalised Levenshtein distance, 0 (unchanged) to 1, for edits.
+  editDistance  Float?
+  createdAt     DateTime         @default(now()) @db.Timestamptz(3)
+
+  @@index([explanationId])
+  @@index([quizItemId])
 }
 
 // Fixed-window rate limit counters, keyed like "login:ip:1.2.3.4".

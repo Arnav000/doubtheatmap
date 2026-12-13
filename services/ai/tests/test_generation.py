@@ -291,3 +291,98 @@ def test_explanations_api(clean_db: Engine) -> None:
 
     app.state.generation = None
     assert client.get(url, headers=headers(teacher)).status_code == 503
+
+
+def review_rows(engine: Engine) -> list[tuple[str, str | None]]:
+    with engine.connect() as conn:
+        return [
+            (r[0], str(r[1]) if r[1] else None)
+            for r in conn.execute(text('SELECT action::text, "explanationId" FROM "ReviewAction"'))
+        ]
+
+
+def test_regenerate_reuses_the_frozen_hotspot_and_logs_once(clean_db: Engine) -> None:
+    teacher, lecture = hot_lecture(clean_db)
+    cfg = config()
+    [first] = request(clean_db, cfg, teacher, lecture)
+
+    with pytest.raises(generation.JobBusy):  # still queued
+        generation.regenerate(clean_db, cfg, teacher, first.job_id)
+    process_one(clean_db, cfg)
+
+    again = generation.regenerate(clean_db, cfg, teacher, first.job_id)
+    assert (again.cached, again.hotspot_id) == (False, first.hotspot_id)
+    double_click = generation.regenerate(clean_db, cfg, teacher, first.job_id)
+    assert (double_click.job_id, double_click.cached) == (again.job_id, True)
+
+    with clean_db.connect() as conn:
+        snapshots = conn.execute(text('SELECT count(*) FROM "Hotspot"')).scalar_one()
+        explanation_id = conn.execute(
+            text('SELECT id FROM "Explanation" WHERE "jobId" = :j'), {"j": first.job_id}
+        ).scalar_one()
+    assert snapshots == 1
+    assert review_rows(clean_db) == [("regenerate", str(explanation_id))]
+
+    # Regenerating the regenerated draft gets a key of its own.
+    process_one(clean_db, cfg)
+    third = generation.regenerate(clean_db, cfg, teacher, again.job_id)
+    assert third.cached is False and third.job_id not in (first.job_id, again.job_id)
+
+    other_teacher, _ = hot_lecture(clean_db, code="OTH234", email="o@example.com")
+    with pytest.raises(LookupError):
+        generation.regenerate(clean_db, cfg, other_teacher, first.job_id)
+
+
+def test_regenerate_retries_a_job_that_failed_before_the_model(clean_db: Engine) -> None:
+    teacher, lecture = hot_lecture(clean_db)
+    cfg = config(FakeProvider(script=[ProviderError("down", retryable=False)]))
+    [first] = request(clean_db, cfg, teacher, lecture)
+    process_one(clean_db, cfg)  # failed, no Explanation row
+
+    retry = generation.regenerate(clean_db, cfg, teacher, first.job_id)
+    assert retry.cached is False
+    process_one(clean_db, cfg)
+    assert explanation(clean_db, retry.job_id)["status"] == "draft"
+    assert review_rows(clean_db) == []  # a retry, not a review
+
+
+def test_regenerate_respects_the_cost_cap(clean_db: Engine) -> None:
+    teacher, lecture = hot_lecture(clean_db)
+    [first] = request(clean_db, config(), teacher, lecture)
+    process_one(clean_db, config())
+    with pytest.raises(BudgetReached):
+        generation.regenerate(clean_db, config(cap="0.0008"), teacher, first.job_id)
+
+
+def test_review_summary(clean_db: Engine) -> None:
+    teacher, lecture = hot_lecture(clean_db)
+    cfg = config()
+    [a] = request(clean_db, cfg, teacher, lecture)
+    [b] = request(clean_db, cfg, teacher, lecture, mode="crop_only")
+    process_one(clean_db, cfg)
+    process_one(clean_db, cfg)
+    with clean_db.connect() as conn:
+        empty = generation.review_summary(conn, lecture)
+    assert (empty["generated"], empty["approvalRate"], empty["meanEditDistance"]) == (2, None, None)
+
+    with clean_db.begin() as conn:
+        ea = conn.execute(
+            text('SELECT id FROM "Explanation" WHERE "jobId" = :j'), {"j": a.job_id}
+        ).scalar_one()
+        eb = conn.execute(
+            text('SELECT id FROM "Explanation" WHERE "jobId" = :j'), {"j": b.job_id}
+        ).scalar_one()
+        conn.execute(text("""UPDATE "Explanation" SET status = 'approved' WHERE id = :e"""), {"e": ea})
+        conn.execute(text("""UPDATE "Explanation" SET status = 'rejected' WHERE id = :e"""), {"e": eb})
+        conn.execute(
+            text(
+                """INSERT INTO "ReviewAction" ("teacherId", "explanationId", action, "beforeText",
+                     "afterText", "editDistance") VALUES (:t, :e, 'edit_approve', 'a', 'b', 0.25)"""
+            ),
+            {"t": teacher, "e": ea},
+        )
+        summary = generation.review_summary(conn, lecture)
+    assert summary["hotspots"] == 1
+    assert (summary["approved"], summary["rejected"], summary["approvalRate"]) == (1, 1, 0.5)
+    assert (summary["meanEditDistance"], summary["edited"]) == (0.25, 1)
+    assert summary["costUsd"] == "0.001600"
