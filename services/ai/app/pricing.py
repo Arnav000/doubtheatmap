@@ -20,6 +20,7 @@ PRICES: dict[str, tuple[Decimal, Decimal]] = {
     "claude-opus-5-5": (Decimal("4.00"), Decimal("20.00")),
     "claude-sonnet-5-5": (Decimal("2.00"), Decimal("10.00")),
     "claude-haiku-5-5": (Decimal("0.10"), Decimal("0.50")),
+    "claude-opus-5": (Decimal("5.00"), Decimal("25.00")),  # a refusal fallback for Opus 5.5
     "claude-opus-4-8": (Decimal("5.00"), Decimal("25.00")),
     "claude-sonnet-5": (Decimal("2.00"), Decimal("10.00")),
     "gemini-3.5-flash-lite": (Decimal("0.30"), Decimal("2.50")),
@@ -36,6 +37,14 @@ def check_priced(model: str) -> None:
     """Refuses a model we can't cost: the per-lecture cap would be meaningless."""
     if model not in PRICES:
         raise UnknownModelPrice(f"No price for model {model!r}; add it to app/pricing.py")
+
+
+def priced_model(answered: str) -> str:
+    """The model to price a call at. A fallback can answer with a model missing
+    from the table: price it at the dearest model listed, so the cap errs high."""
+    if answered in PRICES:
+        return answered
+    return max(PRICES, key=lambda m: PRICES[m][1])
 
 
 def cost_usd(model: str, tokens_in: int, tokens_out: int) -> Decimal:

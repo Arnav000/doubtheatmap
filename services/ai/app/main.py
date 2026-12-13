@@ -39,18 +39,25 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         worker.start()
     app.state.generation = None
     generator: threading.Thread | None = None
+    cfg: GenerationConfig | None = None
     if settings.ai_provider and settings.ai_model:
-        # Fail at boot, not on the first job: a model we can't cost, or a missing prompt file.
-        check_priced(settings.ai_model)
-        load_prompt(DEFAULT_PROMPT_VERSION)
-        cfg = GenerationConfig(
-            provider=make_provider(settings.ai_provider, settings.ai_model),
-            prompt_version=DEFAULT_PROMPT_VERSION,
-            cost_cap_usd=settings.ai_cost_cap_usd,
-            max_attempts=settings.generation_max_attempts,
-            stale_lock_seconds=settings.generation_stale_lock_seconds,
-            fetch_image=fetch_image,
-        )
+        try:
+            # Checked at boot, not on the first job: a model we can't cost, a
+            # missing prompt file, or a provider client without its API key.
+            check_priced(settings.ai_model)
+            load_prompt(DEFAULT_PROMPT_VERSION)
+            cfg = GenerationConfig(
+                provider=make_provider(settings.ai_provider, settings.ai_model),
+                prompt_version=DEFAULT_PROMPT_VERSION,
+                cost_cap_usd=settings.ai_cost_cap_usd,
+                max_attempts=settings.generation_max_attempts,
+                stale_lock_seconds=settings.generation_stale_lock_seconds,
+                fetch_image=fetch_image,
+            )
+        except Exception:
+            # Generation stays off (the API answers 503), but hotspots keep working.
+            logging.getLogger(__name__).exception("AI generation is misconfigured and turned off")
+    if cfg is not None:
         app.state.generation = cfg
         generator = threading.Thread(
             target=run_generation,

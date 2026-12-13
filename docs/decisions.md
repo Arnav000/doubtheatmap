@@ -121,7 +121,8 @@ The key is sha256 over: the lecture id, the slide image's bytes, the bbox, the c
 **D-026: Spend is capped per lecture ($2 by default) and counts every call.**
 Spend is the sum of `costUsd` over all the lecture's Explanations, failed ones and repair attempts included. It's checked when a teacher asks (409 if reached) and again before each job's model call.
 - The worker is one thread, so jobs run one at a time. The cap can be overshot by at most the job in flight (two calls with a repair). A test pins this.
-- Cost comes from `app/pricing.py`, dated 2026-12-13. An unknown model is refused at startup, because its spend couldn't be counted. Batch and cache discounts aren't modelled, so recorded cost is an upper bound.
+- Cost comes from `app/pricing.py`, dated 2026-12-13. Batch and cache discounts aren't modelled, so recorded cost is an upper bound.
+- A configured model with no price turns generation off at startup, because its spend couldn't be counted. A fallback model with no price (D-028) is priced at the dearest model listed, so the cap errs high.
 - The Gemini prices come from third-party trackers, because Google's page was unreachable when they were written. Check them before the pilot.
 
 **D-027: The model is configured, never defaulted, and Claude runs without `temperature`.**
@@ -129,6 +130,8 @@ Spend is the sum of `costUsd` over all the lecture's Explanations, failed ones a
 - The spec asks for temperature 0.2. Current Claude models reject sampling parameters (400), so 0.2 applies to Gemini only.
 - Claude's thinking can't be switched off on these models, so effort is pinned (`medium`) instead.
 - Both providers use the official SDKs (`anthropic`, `google-genai`) and structured JSON output.
+- A bad generation setup (unknown model, missing prompt file, missing API key) is logged and turns generation off, and the API answers 503. The service still starts, so hotspots keep working (D-019).
+- Before the first real Gemini call: check that 0.2 is still advised for this model (newer Gemini models recommend the default temperature), and that `response_json_schema` accepts `additionalProperties: false`.
 
 **D-028: Claude calls use server-side refusal fallbacks.**
 On the Claude models that support it, a request a safety classifier declines is retried on a fallback model by the API (`fallbacks: "default"`). `response.model` records which model answered, and cost is priced at that model.

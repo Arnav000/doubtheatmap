@@ -240,6 +240,17 @@ def test_cost_cap_blocks_new_requests_and_queued_jobs(clean_db: Engine) -> None:
     assert a.job_id != b.job_id
 
 
+def test_an_unpriced_fallback_model_is_priced_high(clean_db: Engine) -> None:
+    teacher, lecture = hot_lecture(clean_db)
+    answered_by = RawResult(json.dumps(good_output()), 1000, 200, 10, "claude-unlisted-fallback")
+    cfg = config(FakeProvider(script=[lambda: answered_by]))
+    [req] = request(clean_db, cfg, teacher, lecture)
+    process_one(clean_db, cfg)
+    e = explanation(clean_db, req.job_id)
+    assert e["model"] == "claude-unlisted-fallback"
+    assert e["costUsd"] > Decimal("0.000800")  # more than the requested model's price
+
+
 def test_model_change_fails_old_jobs(clean_db: Engine) -> None:
     teacher, lecture = hot_lecture(clean_db)
     [req] = request(clean_db, config(), teacher, lecture)

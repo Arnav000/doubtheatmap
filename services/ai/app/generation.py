@@ -20,7 +20,7 @@ from sqlalchemy import Connection, Engine, text
 from app.bundle import BBox, ImageFetcher, SlideContext, build_bundle
 from app.explain_schema import ExplanationOut, OutputInvalid, parse_output
 from app.lecture_hotspots import choose, insert_snapshot, load_hotspots
-from app.pricing import PRICES, cost_usd
+from app.pricing import cost_usd, priced_model
 from app.prompts import GENERATION_PARAMS, load_prompt
 from app.providers import Provider, ProviderError, RawResult, Repair
 
@@ -403,8 +403,10 @@ class Usage:
     model: str = ""
 
     def add(self, r: RawResult, requested_model: str) -> None:
-        # Price the call at the model that answered; fall back to the one we asked for.
-        priced = r.model if r.model in PRICES else requested_model
+        # Price the call at the model that answered (a fallback can differ).
+        priced = priced_model(r.model or requested_model)
+        if priced != (r.model or requested_model):
+            log.warning("no price for answering model; using the dearest", extra={"model": r.model})
         self.tokens_in += r.tokens_in
         self.tokens_out += r.tokens_out
         self.latency_ms += r.latency_ms
