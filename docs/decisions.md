@@ -281,3 +281,13 @@ In a holdout lecture, once a student has opened an explanation:
 - **Next.js makes the id.** `callAiService` sends a fresh `X-Request-Id` on each call and logs the call under it. FastAPI keeps that id if it is a short plain string (headers are untrusted), else makes one, logs every line of the request under it and echoes it back. Uvicorn's own access line is replaced by one that carries the id.
 - **Generation is traced by ids, not by the request.** Jobs run later on a worker thread, outside the request. So the API logs the job and hotspot ids it queued under the request id, and every worker line has `job_id` and `hotspot_id`, plus `explanation_id` once one exists. Any of the ids finds the others, and the rows link them in the database too. No new column was needed.
 - Logs hold ids, counts, costs and timings only: no student data and no model output.
+
+**D-050: The dashboard is computed in the AI service, from the same code as the pilot report.**
+- **One implementation of the statistics.** The cluster bootstrap and the analysis moved from `eval/pilot.py` to `app/pilot.py`. The CLI and the dashboard both call it with the same seed (0) and resamples (10,000), so a one-lecture report and that lecture's dashboard show the same interval. The dashboard shows one lecture. The study's result is the CLI's pooled run (D-048), and the page says so.
+- **Through the existing proxy.** Next.js checks the flag, the session and ownership, then calls `/internal/lectures/{id}/dashboard` like every other AI route. The AI service checks ownership again.
+- **Definitions:**
+  - Success rate: jobs done ÷ jobs finished (done or failed).
+  - Latency p50/p95: over every model call that returned, invalid outputs included, since that is the wait the teacher had. Jobs answered from the cache made no call and aren't counted.
+  - Rejection reasons: the latest reason for each explanation that is rejected now, matching the summary's counts.
+  - Helpful rate: over students who voted. "Still confused": over students who opened.
+- **The CSV export is anonymous by construction.** One row per student per explanation opened. Students are numbered S001, S002... afresh in each export: no participant ids, names or times. Every cell is an id, a number, a group or a yes/no, and any cell that starts with `=`, `+`, `-` or `@` gets a leading quote so a spreadsheet can't run it as a formula. Responses are `no-store`.

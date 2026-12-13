@@ -13,8 +13,9 @@ from app import generation
 from app.api import router
 from app.generation import BudgetReached, GenerationConfig, process_one, request_explanations
 from app.providers import ProviderError, RawResult
+from tests.conftest import SECRET
 from tests.fakes import MODEL, FakeProvider, config, good_output
-from tests.test_hotspots_api import SECRET, add_students, headers, mark, seed
+from tests.test_hotspots_api import add_students, headers, mark, seed
 
 
 def hot_lecture(engine: Engine, code: str = "GEN234", email: str = "t@example.com") -> tuple[str, str]:

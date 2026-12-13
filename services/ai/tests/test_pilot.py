@@ -8,8 +8,8 @@ import pytest
 from sqlalchemy import Engine, text
 
 from app.models import Arm
+from app.pilot import Attempt, Kind, PilotData, View, analyse, arm_for, difference, load
 from eval import pilot
-from eval.pilot import Attempt, Kind, PilotData, View, analyse, arm_for, difference
 from tests.test_hotspots_api import seed
 
 HOTSPOT = "00000000-0000-4000-8000-0000000000a1"
@@ -204,8 +204,8 @@ def test_load_pools_lectures_and_main(
     e2 = add_region(clean_db, second.lecture_id, second.slide_ids[0], HOTSPOT2, {p_c: False})
 
     with clean_db.connect() as conn:
-        only_first = pilot.load(conn, [first.lecture_id])
-        data = pilot.load(conn, [first.lecture_id, second.lecture_id])
+        only_first = load(conn, [first.lecture_id])
+        data = load(conn, [first.lecture_id, second.lecture_id])
     assert {v.participant for v in only_first.views} == {p_t}
     assert {(v.participant, v.arm) for v in data.views} == {(p_t, Arm.treatment), (p_c, Arm.control)}
     assert {(a.kind, a.correct) for a in data.attempts} == {("transfer", True), ("transfer", False)}

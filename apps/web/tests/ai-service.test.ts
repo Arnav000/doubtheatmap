@@ -50,6 +50,22 @@ describe("callAiService", () => {
     });
   });
 
+  it("passes a CSV download through, never cached", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    stubFetch(
+      async () =>
+        new Response("student,arm\nS001,control\n", {
+          headers: { "content-type": "text/csv; charset=utf-8", "content-disposition": 'attachment; filename="l.csv"' },
+        }),
+    );
+    const res = await callAiService("/internal/lectures/x/export.csv", TEACHER);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toBe("text/csv; charset=utf-8");
+    expect(res.headers.get("content-disposition")).toBe('attachment; filename="l.csv"');
+    expect(res.headers.get("cache-control")).toBe("private, no-store");
+    expect(await res.text()).toBe("student,arm\nS001,control\n");
+  });
+
   it("sends a JSON body on POST", async () => {
     const fetch = stubFetch(async () => Response.json([], { status: 201 }));
     const res = await callAiService("/p", TEACHER, { method: "POST", body: { slideNumber: 1 } });

@@ -1,4 +1,5 @@
 import { Suspense } from "react";
+import Link from "next/link";
 import { headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 import { currentTeacherId } from "@/lib/auth";
@@ -83,6 +84,11 @@ async function LectureDetail({ params }: { params: Promise<{ id: string }> }) {
 
       {lecture.slides.length > 0 && env.aiExplainEnabled() && (
         <>
+          <p className="mb-3 text-sm">
+            <Link href={`/teacher/lectures/${id}/dashboard`} className="text-accent">
+              Pilot dashboard and data export →
+            </Link>
+          </p>
           <StudySwitch lectureId={id} initialHoldout={lecture.holdout} locked={await lectureHasViews(db, id)} />
           <ExplanationDrafts lectureId={id} initialStudy={lecture.holdout} />
         </>

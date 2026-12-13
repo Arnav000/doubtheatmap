@@ -62,6 +62,16 @@ export async function callAiService(
     ms: Date.now() - start,
   });
 
+  if (res.ok && res.headers.get("content-type")?.startsWith("text/csv")) {
+    // A download (the pilot export): passed through as it is, never cached.
+    return new Response(await res.text(), {
+      headers: {
+        "Content-Type": res.headers.get("content-type") ?? "text/csv",
+        "Content-Disposition": res.headers.get("content-disposition") ?? "attachment",
+        "Cache-Control": "private, no-store",
+      },
+    });
+  }
   const payload: unknown = await res.json().catch(() => null);
   if (res.ok) {
     return Response.json(payload, { status: res.status, headers: { "Cache-Control": "private, no-store" } });
