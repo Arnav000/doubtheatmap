@@ -439,9 +439,9 @@ def test_drain_stops_claiming_when_its_window_closes(clean_db: Engine) -> None:
     cfg = config()
     [a] = request(clean_db, cfg, teacher, lecture)
     [b] = request(clean_db, cfg, teacher, lecture, key="7.7.1.1", mode="crop_only")
-    ticks = iter([0.0, 0.0, 31.0])
+    ticks = iter([0.0, 0.0, 11.0])
 
-    assert drain(clean_db, cfg, claim_seconds=30, clock=lambda: next(ticks)) == 1
+    assert drain(clean_db, cfg, claim_seconds=10, clock=lambda: next(ticks)) == 1
     assert sorted(job_row(clean_db, j)["status"] for j in (a.job_id, b.job_id)) == ["done", "queued"]
 
 

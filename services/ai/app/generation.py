@@ -767,9 +767,12 @@ def _run(engine: Engine, cfg: GenerationConfig, job: ClaimedJob) -> None:
 
 
 # A drain claims jobs for this long, then lets its request end. A job claimed
-# at the last moment still finishes inside Vercel's 300 s limit: 30 s for the
-# image, two model calls (one repair) of at most 2 x 60 s each.
-DRAIN_CLAIM_SECONDS = 30.0
+# at the last moment still ends well inside Vercel's 300 s limit: a few seconds
+# of cold start, this window, 30 s for the image, then two model calls (one
+# repair) of at most 60 s each, with no SDK retries: about 165 s. A job cut off
+# after a paid call would be retried by the stale-lock reclaim and paid twice,
+# so this margin matters.
+DRAIN_CLAIM_SECONDS = 10.0
 
 
 def drain(

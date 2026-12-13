@@ -87,8 +87,8 @@ export async function callAiService(
 }
 
 /**
- * Runs queued explanation jobs (the AI service claims them for 30 s, and the
- * last one may run a few minutes more). Call it inside
+ * Runs queued explanation jobs (the AI service claims them for 10 s, and the
+ * last one may run up to about 3 minutes more). Call it inside
  * `after()`: jobs are claimed with SKIP LOCKED, so concurrent drains are safe.
  * Failures are logged, never thrown.
  */
