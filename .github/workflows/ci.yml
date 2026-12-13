@@ -83,7 +83,7 @@ jobs:
         working-directory: services/ai
       - run: ruff check . && ruff format --check .
         working-directory: services/ai
-      - run: mypy app tests
+      - run: mypy app eval tests
         working-directory: services/ai
       - run: pytest -q
         working-directory: services/ai

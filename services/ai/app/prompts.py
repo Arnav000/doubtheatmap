@@ -18,6 +18,12 @@ DEFAULT_PROMPT_VERSION = "explain_v1"
 GENERATION_PARAMS: dict[str, dict[str, str | int | float]] = {
     "explain_v1": {"max_tokens": 16000, "claude_effort": "medium", "temperature": 0.2},
 }
+# The offline eval's LLM judge (Phase 5). Not a generation prompt, so the
+# worker never accepts it as a job's prompt version.
+JUDGE_PARAMS: dict[str, dict[str, str | int | float]] = {
+    "judge_v1": {"max_tokens": 16000, "claude_effort": "medium", "temperature": 0.0},
+}
+MODEL_PARAMS = GENERATION_PARAMS | JUDGE_PARAMS
 
 _PLACEHOLDER = re.compile(r"\{\{(\w+)\}\}")
 
@@ -41,7 +47,7 @@ class Prompt:
 
 @cache
 def load_prompt(version: str) -> Prompt:
-    if version not in GENERATION_PARAMS:
+    if version not in MODEL_PARAMS:
         raise KeyError(f"unknown prompt version {version!r}")
     raw = (PROMPTS_DIR / f"{version}.md").read_text(encoding="utf-8")
     _, _, rest = raw.partition("\n## System\n")

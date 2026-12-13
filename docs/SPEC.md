@@ -57,7 +57,8 @@ doubtheatmap/                       (new repo under Arnav000)
                      student marking, heatmap. Talks to Postgres via Prisma.
   services/ai/       FastAPI (Python 3.12): text extraction, hotspots, generation
                      jobs, worker, provider adapters. Talks to Postgres via SQLAlchemy.
-  eval/              Python CLI: export, ablation runs, judge, stats, report.
+  services/ai/eval/  Python CLI: export, ablation runs, judge, stats, report
+                     (inside the AI service so it runs the production pipeline, D-037).
   prisma/            schema.prisma + migrations — the ONLY schema source of truth.
   services/ai/prompts/  explain_v1.md, judge_v1.md, ... (versioned, immutable once used;
                      inside the service so they ship with it, D-030)

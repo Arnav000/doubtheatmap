@@ -17,7 +17,7 @@ from typing import Any, Literal
 
 from sqlalchemy import Connection, Engine, text
 
-from app.bundle import BBox, ImageFetcher, SlideContext, build_bundle, padded
+from app.bundle import BBox, Bundle, ImageFetcher, SlideContext, build_bundle, padded
 from app.explain_schema import ExplanationOut, OutputInvalid, parse_output
 from app.lecture_hotspots import choose, insert_snapshot, load_hotspots
 from app.pricing import cost_usd, priced_model
@@ -548,6 +548,52 @@ class Usage:
         self.model = r.model
 
 
+@dataclass
+class Outcome:
+    """A finished attempt at one explanation: something was spent. `parsed` is
+    None when the model refused, was cut off, or broke the rules after repair."""
+
+    usage: Usage
+    raw: str
+    parsed: ExplanationOut | None
+    error: str | None
+
+
+def generate_explanation(provider: Provider, bundle: Bundle, prompt_version: str, model: str) -> Outcome:
+    """The model step of the pipeline: one call, validation, one repair attempt.
+    Shared by the worker and the offline eval, so the eval measures exactly
+    what production does. Raises ProviderError only when nothing was billed."""
+    usage = Usage()
+    try:
+        first = provider.generate(bundle, prompt_version)
+    except ProviderError as e:
+        if e.usage is None:
+            raise
+        usage.add(e.usage, model)  # billed (refusal, cut off at max tokens): record it
+        return Outcome(usage, e.usage.text, None, str(e))
+
+    # Tokens are spent from here on: every path below records them.
+    usage.add(first, model)
+    try:
+        return Outcome(usage, first.text, parse_output(first.text), None)
+    except OutputInvalid as problem:
+        first_problem = str(problem)
+
+    # One repair attempt, showing the model its output and what was wrong.
+    try:
+        second = provider.generate(bundle, prompt_version, Repair(first.text, first_problem))
+    except ProviderError as e:
+        if e.usage is not None:
+            usage.add(e.usage, model)
+        return Outcome(usage, first.text, None, f"{first_problem} Repair attempt failed: {e}")
+    usage.add(second, model)
+    raw = f"{first.text}\n\n--- repair attempt ---\n\n{second.text}"
+    try:
+        return Outcome(usage, raw, parse_output(second.text), None)
+    except OutputInvalid as problem:
+        return Outcome(usage, raw, None, f"{first_problem} After repair: {problem}")
+
+
 def _save_explanation(
     engine: Engine,
     job: ClaimedJob,
@@ -661,43 +707,15 @@ def _run(engine: Engine, cfg: GenerationConfig, job: ClaimedJob) -> None:
             _fail(engine, job, "Couldn't prepare the slide image for the model.")
         return
 
-    usage = Usage()
     try:
-        first = provider.generate(bundle, job.prompt_version)
-    except ProviderError as e:
-        if e.usage is not None:  # billed (refusal, cut off at max tokens): record it
-            usage.add(e.usage, job.model)
-            _save_explanation(engine, job, usage, e.usage.text, None, str(e))
-        elif e.retryable and job.attempts < cfg.max_attempts:
+        outcome = generate_explanation(provider, bundle, job.prompt_version, job.model)
+    except ProviderError as e:  # nothing was spent, so it can be retried
+        if e.retryable and job.attempts < cfg.max_attempts:
             _requeue(engine, job, str(e))
         else:
             _fail(engine, job, str(e))
         return
-
-    # Tokens are spent from here on: every path below records them.
-    usage.add(first, job.model)
-    try:
-        parsed = parse_output(first.text)
-        _save_explanation(engine, job, usage, first.text, parsed, None)
-        return
-    except OutputInvalid as problem:
-        first_problem = str(problem)
-
-    # One repair attempt, showing the model its output and what was wrong.
-    try:
-        second = provider.generate(bundle, job.prompt_version, Repair(first.text, first_problem))
-    except ProviderError as e:
-        if e.usage is not None:
-            usage.add(e.usage, job.model)
-        _save_explanation(engine, job, usage, first.text, None, f"{first_problem} Repair attempt failed: {e}")
-        return
-    usage.add(second, job.model)
-    raw = f"{first.text}\n\n--- repair attempt ---\n\n{second.text}"
-    try:
-        parsed = parse_output(second.text)
-        _save_explanation(engine, job, usage, raw, parsed, None)
-    except OutputInvalid as problem:
-        _save_explanation(engine, job, usage, raw, None, f"{first_problem} After repair: {problem}")
+    _save_explanation(engine, job, outcome.usage, outcome.raw, outcome.parsed, outcome.error)
 
 
 def run_forever(engine: Engine, cfg: GenerationConfig, stop: threading.Event, poll_seconds: float) -> None:

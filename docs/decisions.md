@@ -192,3 +192,50 @@ The summary card counts current states:
 - **AI cost:** as in D-026.
 
 The review panel shows the crop the model was given. The AI service sends the padded bbox, so the padding isn't re-implemented in the browser.
+
+## Phase 5
+
+**D-037: The eval lives in the AI service and runs the production model step.**
+`services/ai/eval/` (not a top-level `eval/`, as SPEC first said) imports the service's bundle builder, prompts, providers, validation and pricing.
+- The worker's model step was extracted into `generate_explanation` (one call, validation, one repair). The worker and `eval.run` both call it, so the eval measures what production does, not a copy that could drift.
+- Claude's server-side refusal fallbacks are off in the eval (`make_provider(..., fallbacks=False)`). A silent switch to another model would mix two models in one condition. Each item still records the model that answered, and the report flags any mismatch.
+- One Python project means one lint, type and test setup in CI. `mypy` now checks `eval` too.
+
+**D-038: The plan was pre-registered, and the model comparison's mode was fixed in advance.**
+`docs/eval_plan.md` was committed on its own (27e7a98) before any eval code ran. It fixes:
+- the primary outcome (correct = yes);
+- how generation failures count (as "no" everywhere, with n unchanged);
+- the six comparisons, with Holm adjustment within each family.
+
+The spec's "best mode × 3 models" would pick the mode from the ablation's results. That forces a second labelling batch that the labeller would know is the model comparison. Instead, the comparison uses `crop_full_neighbours` (the production default), fixed before any data, so all five conditions are labelled together in one shuffled, blinded batch.
+
+**D-039: Blinding covers what the labeller sees, not just the labels.**
+- The sheet and the CSV show a random item id, never the mode, model or provider.
+- Every condition's output for a hotspot comes with the same context (the slide with the region outlined, the close-up, the slide text), whatever that condition gave the model. Otherwise a crop-only item would give itself away by having one image.
+- Failed generations are labelled "no" automatically and left out of the sheet, because their error text names the provider.
+- A test scans the sheet and the CSV for every model id, mode and provider name.
+- The LLM judge gets exactly the labeller's context, from the same rendering code.
+- **What can't be blinded:** writing style, and an explanation that mentions the next slide. These are listed as limitations.
+
+**D-040: The statistics are chosen for n ≈ 40 paired items.**
+- **Wilson intervals:** sound at 0/n and n/n, where the normal approximation breaks.
+- **Exact McNemar:** a binomial test on the discordant pairs, because every condition runs on the same hotspots. The chi-square version is unreliable when only a handful of pairs disagree.
+- **Holm adjustment** within each family of three tests.
+- **Cohen's κ:** returns "undefined" rather than dividing by zero when both raters used one label. Agreement on failure_category is computed only over items both raters marked not correct.
+- **No SciPy:** each function is a few lines of standard library and is unit-tested against known values.
+
+**D-041: Eval runs are append-only, resumable and capped.**
+- Each finished item is appended to its run file at once.
+- Re-running the command skips finished items, so a crash halfway through doesn't pay again for the first half.
+- The file's header (eval set hash, mode, model, prompt version and hash) must match on resume, so one file never mixes settings. Each file also records the git commit and whether the tree had uncommitted changes.
+- API errors that weren't billed (rate limits, outages) are retried, then left for the next run rather than counted as model failures.
+- Each command stops at `--max-cost`, and prints an estimate before the first call.
+
+**D-042: Slide images stay local; results and labels are committed.**
+- The exported set stores each slide image once, named by its hash, so every condition sees identical bytes and runs don't depend on Cloudinary. The set, the images and the label sheet are gitignored, because lecture slides can be copyrighted.
+- Run, judge and report files hold model outputs and metadata, with no images, and are committed. So are the finished labels: they're hours of work, they're needed to reproduce the report, and they hold no student data.
+- `eval.label` refuses to overwrite existing labels.
+- The export holds counts only: no participant ids.
+
+**D-043: Curated hotspots carry no student counts.**
+A box drawn by hand wasn't marked by real students. So curated items don't invent counts: their prompt says "Students marked this region as confusing" instead of "4 of 10 students…". Each item records whether it's organic or curated, and the README will state the mix.

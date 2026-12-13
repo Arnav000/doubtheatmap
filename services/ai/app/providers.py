@@ -13,7 +13,7 @@ from typing import Any, Protocol
 
 from app.bundle import Bundle
 from app.explain_schema import OUTPUT_JSON_SCHEMA
-from app.prompts import GENERATION_PARAMS
+from app.prompts import MODEL_PARAMS
 
 REPAIR_INSTRUCTION = (
     "Your previous reply could not be used. {problem} "
@@ -92,7 +92,7 @@ class ClaudeProvider:
         self.fallbacks = fallbacks and model in CLAUDE_FALLBACK_MODELS
 
     def _request(self, bundle: Bundle, prompt_version: str, repair: Repair | None) -> dict[str, Any]:
-        params = GENERATION_PARAMS[prompt_version]
+        params = MODEL_PARAMS[prompt_version]
         content: list[dict[str, Any]] = []
         for label, jpeg in bundle.images:
             content.append({"type": "text", "text": f"Image: {label}"})
@@ -120,7 +120,7 @@ class ClaudeProvider:
             "messages": messages,
             "output_config": {
                 "effort": params["claude_effort"],
-                "format": {"type": "json_schema", "schema": OUTPUT_JSON_SCHEMA},
+                "format": {"type": "json_schema", "schema": bundle.schema or OUTPUT_JSON_SCHEMA},
             },
         }
 
@@ -186,7 +186,7 @@ class GeminiProvider:
     def _request(self, bundle: Bundle, prompt_version: str, repair: Repair | None) -> dict[str, Any]:
         from google.genai import types
 
-        params = GENERATION_PARAMS[prompt_version]
+        params = MODEL_PARAMS[prompt_version]
         parts: list[Any] = []
         for label, jpeg in bundle.images:
             parts.append(types.Part.from_text(text=f"Image: {label}"))
@@ -208,7 +208,7 @@ class GeminiProvider:
             temperature=float(params["temperature"]),
             max_output_tokens=int(params["max_tokens"]),
             response_mime_type="application/json",
-            response_json_schema=OUTPUT_JSON_SCHEMA,
+            response_json_schema=bundle.schema or OUTPUT_JSON_SCHEMA,
         )
         return {"model": self.model, "contents": contents, "config": config}
 
@@ -252,9 +252,10 @@ class GeminiProvider:
         return result
 
 
-def make_provider(name: str, model: str) -> Provider:
+def make_provider(name: str, model: str, fallbacks: bool = True) -> Provider:
+    """`fallbacks=False` for the offline eval: every answer must come from the model named."""
     if name == "claude":
-        return ClaudeProvider(model)
+        return ClaudeProvider(model, fallbacks=fallbacks)
     if name == "gemini":
         return GeminiProvider(model)
     raise ValueError(f"AI_PROVIDER must be 'claude' or 'gemini', not {name!r}")

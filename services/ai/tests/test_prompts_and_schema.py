@@ -6,17 +6,18 @@ import json
 import pytest
 
 from app.explain_schema import MAX_EXPLANATION_WORDS, OutputInvalid, parse_output, word_count
-from app.prompts import GENERATION_PARAMS, PROMPTS_DIR, as_data, load_prompt
+from app.prompts import MODEL_PARAMS, PROMPTS_DIR, as_data, load_prompt
 from tests.fakes import good_output
 
 # A used prompt is immutable: change the wording in a new version instead.
 # (.gitattributes pins LF line endings, so the hash is the same on every OS.)
 PROMPT_HASHES = {
     "explain_v1": "ebd114940268d930b2dbe992b49b5281f41c217d9d8b8c3a3e634f939d25f0ae",
+    "judge_v1": "74bf90fa958f6e2559260822baacc16ba2ed44c534dc5c7759304472588e2fb0",
 }
 
 
-@pytest.mark.parametrize("version", sorted(GENERATION_PARAMS))
+@pytest.mark.parametrize("version", sorted(MODEL_PARAMS))
 def test_used_prompts_are_unchanged(version: str) -> None:
     data = (PROMPTS_DIR / f"{version}.md").read_bytes()
     assert hashlib.sha256(data).hexdigest() == PROMPT_HASHES[version], (

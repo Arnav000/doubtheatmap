@@ -14,7 +14,9 @@ def engine() -> Iterator[Engine]:
     url = os.environ.get("TEST_DATABASE_URL")
     if not url:
         pytest.skip("TEST_DATABASE_URL not set")
-    eng = make_engine(url)
+    # No server-side prepared statements: the local `prisma dev` database (PGlite)
+    # shares one backend across connections, so psycopg's statement names collide.
+    eng = make_engine(url, prepare_threshold=None)
     yield eng
     eng.dispose()
 

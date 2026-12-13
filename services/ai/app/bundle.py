@@ -10,6 +10,7 @@ import base64
 import urllib.parse
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
 import httpx
 import pymupdf
@@ -53,7 +54,7 @@ def padded(b: BBox, padding: float = CROP_PADDING) -> BBox:
     return BBox(x0, y0, x1 - x0, y1 - y0)
 
 
-def _filetype(data: bytes) -> str:
+def image_filetype(data: bytes) -> str:
     if data.startswith(b"\x89PNG"):
         return "png"
     if data.startswith(b"\xff\xd8"):
@@ -68,7 +69,7 @@ def _filetype(data: bytes) -> str:
 def render_jpeg(image: bytes, region: BBox | None = None, max_side: int = MAX_IMAGE_SIDE) -> bytes:
     """Crops `region` (normalised; None = whole image) and scales it so its
     longer side is at most `max_side` pixels. Never upscales a raster image."""
-    with pymupdf.open(stream=image, filetype=_filetype(image)) as doc:
+    with pymupdf.open(stream=image, filetype=image_filetype(image)) as doc:
         page = doc[0]
         rect = page.rect
         r = region or BBox(0, 0, 1, 1)
@@ -82,7 +83,7 @@ def render_jpeg(image: bytes, region: BBox | None = None, max_side: int = MAX_IM
         # so find how many source pixels one page unit holds. SVG has no pixels:
         # treat one unit as one pixel.
         px_per_unit = 1.0
-        if _filetype(image) != "svg":
+        if image_filetype(image) != "svg":
             px_per_unit = pymupdf.Pixmap(image).width / rect.width
         longest = max(clip.width, clip.height) * px_per_unit
         zoom = px_per_unit * min(1.0, max_side / longest)
@@ -101,8 +102,9 @@ class SlideContext:
     slide_text: str | None
     previous_text: str | None
     next_text: str | None
-    unique_students: int
-    active_students: int
+    # None for curated eval hotspots, which no students marked.
+    unique_students: int | None
+    active_students: int | None
 
 
 @dataclass(frozen=True)
@@ -111,6 +113,8 @@ class Bundle:
     # (label, JPEG bytes) in the order they're shown; the user text follows them.
     images: list[tuple[str, bytes]]
     user_text: str
+    # The JSON schema for structured output; None means the explanation schema.
+    schema: dict[str, Any] | None = None
 
 
 def _text_or_note(text: str | None) -> str:
@@ -162,6 +166,8 @@ def build_bundle(prompt: Prompt, mode: str, image: bytes, bbox: BBox, ctx: Slide
             "slide_count": str(ctx.slide_count),
             "marked_by": (
                 f"{ctx.unique_students} of {ctx.active_students} students marked this region as confusing."
+                if ctx.unique_students is not None and ctx.active_students is not None
+                else "Students marked this region as confusing."
             ),
             "images_note": images_note,
             "slide_text_section": slide_text,

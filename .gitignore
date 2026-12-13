@@ -18,6 +18,9 @@ __pycache__/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+# Eval data: exported slides (may be copyrighted) and the label sheet.
+# Run, judge and report files in services/ai/eval/results/ are committed.
+services/ai/eval/data/
 
 # OS / editors
 .DS_Store

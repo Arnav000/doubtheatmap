@@ -2,9 +2,9 @@
 
 Students mark the parts of each lecture slide that confused them. The teacher sees a heatmap of the class. In later phases, a vision model drafts explanations for the worst hotspots. The teacher reviews each draft before any student sees it, and every result is measured.
 
-> **Status:** Phase 4 (teacher review) of 8. See [`docs/SPEC.md`](docs/SPEC.md) for the plan and [`docs/decisions.md`](docs/decisions.md) for why things are built the way they are.
+> **Status:** Phase 5 (offline evaluation tooling) of 8. See [`docs/SPEC.md`](docs/SPEC.md) for the plan and [`docs/decisions.md`](docs/decisions.md) for why things are built the way they are.
 
-## What works today (Phases 0 to 4)
+## What works today (Phases 0 to 5)
 
 - **Teacher accounts:** sign up, log in and log out.
   - Passwords are hashed with bcrypt.
@@ -32,6 +32,7 @@ Students mark the parts of each lecture slide that confused them. The teacher se
   - **Approve, edit then approve, reject** (with a reason), or **regenerate**. Earlier attempts stay available under the newest.
   - Every action is logged. Edits store the model's text, the final text and a normalised edit distance.
   - A summary card shows hotspots, drafts generated, approved, rejected, approval rate, mean edit distance and AI cost.
+- **Offline evaluation tooling** (`services/ai/eval/`): freeze a set of real hotspots, run each condition (context mode × model) through the production pipeline, label the outputs blind, grade them with an LLM judge, and report rates with 95% Wilson intervals, paired McNemar tests and judge–human agreement (Cohen's κ). The plan and hypotheses were committed before any run: [`docs/eval_plan.md`](docs/eval_plan.md). **No results yet:** the eval set, the paid runs and the labelling are still to do.
 
 > **Not yet verified against a real model:** generation runs end to end locally with a fake model (and the UI was checked that way), and both provider adapters are tested against fake SDK clients. No call to a real Claude or Gemini API has been made yet.
 
@@ -43,8 +44,9 @@ Students mark the parts of each lecture slide that confused them. The teacher se
 apps/web/       Next.js 16 (App Router): UI, auth, upload, lectures. Prisma 7.
 services/ai/    FastAPI + SQLAlchemy: text-extraction and generation workers, hotspot detection,
                 versioned prompts (services/ai/prompts/), internal API.
+services/ai/eval/  The offline evaluation CLI. Results go in services/ai/eval/results/.
 prisma/         schema.prisma + migrations: the only source of truth for the database.
-docs/           SPEC.md (phase plan), decisions.md (design decisions).
+docs/           SPEC.md (phase plan), decisions.md (design decisions), eval_plan.md (pre-registration).
 .github/        CI: lint, types, tests, build, schema-drift check, secret scan.
 ```
 
@@ -86,11 +88,36 @@ cd apps/web && npm run lint && npm run typecheck
 TEST_DATABASE_URL=postgresql://... npm test
 
 # ai (database tests need a database migrated with `npx prisma migrate deploy`)
-cd services/ai && ruff check . && mypy app tests
+cd services/ai && ruff check . && mypy app eval tests
 TEST_DATABASE_URL=postgresql://... pytest
 ```
 
 CI runs all of the above against real Postgres databases that Prisma has migrated, including a race test that eight simultaneous taps still respect the 3-mark cap, the hotspot rules (diagonal merging, the exact threshold boundary, whole-slide marks), and the generation pipeline with a fake model (repair, refusals, retries with backoff, crash recovery, caching, the cost cap). It also runs a `gitleaks` secret scan.
+
+## Offline evaluation
+
+Run from `services/ai`, with `DATABASE_URL` and the providers' API keys set. Every paid command prints a cost estimate and stops at `--max-cost` (default $5 per command). Re-running a command resumes it.
+
+```bash
+# 1. Freeze the eval set (about 40 hotspots). Organic hotspots come from lectures students marked;
+#    curated.csv (columns: lecture_id,slide_number,x,y,w,h, normalised 0..1) adds hand-drawn boxes.
+python -m eval.export --lectures <id> [<id> ...] [--curated curated.csv] --out eval/data/hotspots.jsonl
+
+# 2. Run the five conditions in docs/eval_plan.md, for example:
+python -m eval.run --set eval/data/hotspots.jsonl --mode crop_only --provider gemini --model gemini-3.5-flash-lite
+
+# 3. Make the blinded sheet, open eval/data/label_sheet.html, label, and download labels.csv.
+python -m eval.label --set eval/data/hotspots.jsonl --runs eval/results/run_*.jsonl
+
+# 4. Grade with the LLM judge (a different model family where possible).
+python -m eval.judge --set eval/data/hotspots.jsonl --runs eval/results/run_*.jsonl --provider claude --model claude-opus-5-5
+
+# 5. Copy labels.csv and labels_key.json into eval/results/, then:
+python -m eval.report --runs eval/results/run_*.jsonl --labels eval/results/labels.csv \
+    --key eval/results/labels_key.json --judge eval/results/judge_*.jsonl
+```
+
+`eval/data/` is gitignored, because it holds the slide images. Run, judge and report files and the finished labels are committed in `eval/results/`.
 
 ## Credits
 

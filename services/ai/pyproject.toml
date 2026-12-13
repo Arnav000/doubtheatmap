@@ -27,7 +27,7 @@ requires = ["setuptools>=75"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
-include = ["app*"]
+include = ["app*", "eval*"]
 
 [tool.ruff]
 line-length = 110
@@ -43,7 +43,7 @@ ignore_missing_imports = true
 
 # PyMuPDF ships without type hints, so allow untyped calls where it's used.
 [[tool.mypy.overrides]]
-module = ["app.text_extraction", "app.bundle", "tests.pdfs", "tests.fakes", "tests.test_bundle"]
+module = ["app.text_extraction", "app.bundle", "eval.common", "tests.pdfs", "tests.fakes", "tests.test_bundle"]
 disallow_untyped_calls = false
 warn_return_any = false
 
