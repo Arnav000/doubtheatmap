@@ -5,7 +5,13 @@ import type { AssetFacts } from "@/lib/upload";
 
 function configured() {
   const c = env.cloudinary();
-  cloudinary.config({ cloud_name: c.cloudName, api_key: c.apiKey, api_secret: c.apiSecret, secure: true });
+  cloudinary.config({
+    cloud_name: c.cloudName,
+    api_key: c.apiKey,
+    api_secret: c.apiSecret,
+    secure: true,
+    upload_prefix: c.apiPrefix,
+  });
   return { sdk: cloudinary, ...c };
 }
 
@@ -13,12 +19,12 @@ function configured() {
  * The server picks the public_id, so the client can't write outside its prefix,
  * and allowed_formats is part of the signature, so it can't be dropped. */
 export function signPdfUpload(publicId: string) {
-  const { sdk, cloudName, apiKey, apiSecret } = configured();
+  const { sdk, cloudName, apiKey, apiSecret, apiPrefix } = configured();
   const timestamp = Math.floor(Date.now() / 1000);
   const params = { public_id: publicId, allowed_formats: "pdf", timestamp };
   const signature = sdk.utils.api_sign_request(params, apiSecret);
   return {
-    uploadUrl: `https://api.cloudinary.com/v1_1/${cloudName}/image/upload`,
+    uploadUrl: `${apiPrefix}/v1_1/${cloudName}/image/upload`,
     fields: { ...params, api_key: apiKey, signature },
   };
 }
