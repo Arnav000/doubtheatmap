@@ -1,8 +1,8 @@
-"""The generation pipeline: queue a job per hotspot, run jobs in a worker.
+"""The generation pipeline: queue a job per hotspot, then drain the queue.
 
 Flow: the teacher asks for an explanation -> `request_explanations` freezes
-the hotspot and queues a GenerationJob (or reuses a cached one) -> the worker
-claims it, builds the context bundle, calls the model, validates the output
+the hotspot and queues a GenerationJob (or reuses a cached one) -> a drain
+request from Next.js claims it, builds the context bundle, calls the model, validates the output
 (with one repair attempt) and stores an Explanation draft. Nothing here is
 shown to students; teachers approve drafts in Phase 4.
 """
@@ -10,7 +10,8 @@ shown to students; teachers approve drafts in Phase 4.
 import hashlib
 import json
 import logging
-import threading
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any, Literal
@@ -405,7 +406,7 @@ def regenerate(engine: Engine, cfg: GenerationConfig, teacher_id: str, job_id: s
         return Requested(str(new_id), str(hotspot_id), "queued", cached=False)
 
 
-# --- The worker ---
+# --- Running jobs ---
 
 
 @dataclass(frozen=True)
@@ -418,9 +419,15 @@ class ClaimedJob:
     attempts: int
 
 
+# Jobs run one at a time across the whole service, as they did with one worker
+# thread: the per-lecture cost cap is checked before each call, so it can be
+# overshot by at most one job. Every drain takes this transaction lock before
+# claiming, and claims nothing while another job is running (D-053).
+CLAIM_LOCK_SQL = text("SELECT pg_advisory_xact_lock(4206110)")
+
 # A queued job's "lockedAt" doubles as "not before": a retry after a rate
 # limit or outage is requeued with lockedAt in the future (backoff).
-# A running job whose lock is stale belonged to a worker that died; it's
+# A running job whose lock is stale belonged to a drain that was cut off; it's
 # claimed again only while it has attempts left, so a crash can't re-bill forever.
 EXPIRE_SQL = text(
     """
@@ -437,7 +444,11 @@ CLAIM_SQL = text(
     UPDATE "GenerationJob"
     SET status = 'running', "lockedAt" = now(), attempts = attempts + 1,
         "startedAt" = COALESCE("startedAt", now())
-    WHERE id = (
+    WHERE NOT EXISTS (
+        SELECT 1 FROM "GenerationJob"
+        WHERE status = 'running' AND "lockedAt" >= now() - make_interval(secs => :stale_seconds)
+    )
+    AND id = (
         SELECT id FROM "GenerationJob"
         WHERE (status = 'queued' AND ("lockedAt" IS NULL OR "lockedAt" <= now()))
            OR (status = 'running' AND attempts < :max_attempts
@@ -454,6 +465,7 @@ CLAIM_SQL = text(
 def claim_next(engine: Engine, stale_seconds: int, max_attempts: int) -> ClaimedJob | None:
     params = {"stale_seconds": stale_seconds, "max_attempts": max_attempts}
     with engine.begin() as conn:
+        conn.execute(CLAIM_LOCK_SQL)
         conn.execute(EXPIRE_SQL, params)
         row = conn.execute(CLAIM_SQL, params).first()
     if row is None:
@@ -578,7 +590,7 @@ class Outcome:
 
 def generate_explanation(provider: Provider, bundle: Bundle, prompt_version: str, model: str) -> Outcome:
     """The model step of the pipeline: one call, validation, one repair attempt.
-    Shared by the worker and the offline eval, so the eval measures exactly
+    Shared by the drain and the offline eval, so the eval measures exactly
     what production does. Raises ProviderError only when nothing was billed."""
     usage = Usage()
     try:
@@ -724,8 +736,8 @@ def _run(engine: Engine, cfg: GenerationConfig, job: ClaimedJob) -> None:
 
     with engine.connect() as conn:
         ctx = _load_context(conn, job.hotspot_id)
-        # Checked before every call. The worker is one thread, so jobs run one
-        # at a time and spend can overshoot the cap by at most one job's calls.
+        # Checked before every call. Jobs run one at a time (CLAIM_LOCK_SQL),
+        # so spend can overshoot the cap by at most one job's calls.
         over_budget = lecture_spend(conn, ctx.lecture_id) >= cfg.cost_cap_usd
     if over_budget:
         _fail(engine, job, budget_message(cfg.cost_cap_usd))
@@ -754,12 +766,23 @@ def _run(engine: Engine, cfg: GenerationConfig, job: ClaimedJob) -> None:
     _save_explanation(engine, job, outcome.usage, outcome.raw, outcome.parsed, outcome.error)
 
 
-def run_forever(engine: Engine, cfg: GenerationConfig, stop: threading.Event, poll_seconds: float) -> None:
-    while not stop.is_set():
-        try:
-            worked = process_one(engine, cfg)
-        except Exception:
-            log.exception("generation worker iteration failed")
-            worked = False
-        if not worked:
-            stop.wait(poll_seconds)
+# A drain claims jobs for this long, then lets its request end. A job claimed
+# at the last moment still finishes inside Vercel's 300 s limit: 30 s for the
+# image, two model calls (one repair) of at most 2 x 60 s each.
+DRAIN_CLAIM_SECONDS = 30.0
+
+
+def drain(
+    engine: Engine,
+    cfg: GenerationConfig,
+    claim_seconds: float = DRAIN_CLAIM_SECONDS,
+    clock: Callable[[], float] = time.monotonic,
+) -> int:
+    """Runs queued jobs until none is left or the claim window closes.
+    Returns how many it ran. Next.js calls this after a teacher queues jobs
+    and while their page shows jobs still waiting (D-053)."""
+    start = clock()
+    ran = 0
+    while clock() - start < claim_seconds and process_one(engine, cfg):
+        ran += 1
+    return ran

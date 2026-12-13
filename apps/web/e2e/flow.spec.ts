@@ -1,20 +1,13 @@
-import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { expect, test, type Page } from "@playwright/test";
 
 // The spec's flow: teacher uploads → students join and mark → hotspot appears
 // → explain → approve → a student sees the explanation. Only the model and
-// Cloudinary are faked; the database, both services and the queue are real.
+// Vercel Blob are faked; the database, both services, the PDF rendering and
+// the queue are real.
 
-// A 16:9 grey PNG for every slide image (res.cloudinary.com is never reached).
-const SLIDE = Buffer.from(
-  "iVBORw0KGgoAAAANSUhEUgAAAKAAAABaCAIAAACwpMoFAAAACXBIWXMAAA7EAAAOxAGVKw4bAAAA50lEQVR4nO3RAQkAMAzAsPkXOh1TcQ4lUVDoLGnzO4C3DI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDiJ/pVpSc1Q0AAAAAElFTkSuQmCC",
-  "base64",
-);
-
-async function serveSlides(context: BrowserContext) {
-  await context.route("https://res.cloudinary.com/**", (route) =>
-    route.fulfill({ status: 200, contentType: "image/png", body: SLIDE }),
-  );
-}
+const DECK = readFileSync(join(__dirname, "deck.pdf"));
 
 async function tapSlide(page: Page) {
   const slide = page.getByRole("img", { name: "Slide 1" });
@@ -26,7 +19,6 @@ async function tapSlide(page: Page) {
 test("a teacher's approved explanation reaches a confused student", async ({ browser }) => {
   // Teacher signs up and uploads a 2-page deck.
   const teacher = await browser.newContext();
-  await serveSlides(teacher);
   const t = await teacher.newPage();
   await t.goto("/signup");
   await t.getByLabel("Name").fill("E2E Teacher");
@@ -41,7 +33,7 @@ test("a teacher's approved explanation reaches a confused student", async ({ bro
   await t.getByLabel("Slides (PDF)").setInputFiles({
     name: "deck.pdf",
     mimeType: "application/pdf",
-    buffer: Buffer.from("%PDF-1.4\n%%EOF\n"),
+    buffer: DECK,
   });
   await t.getByRole("button", { name: "Upload" }).click();
   await expect(t).toHaveURL(/\/teacher\/lectures\/[0-9a-f-]{36}$/);
@@ -52,7 +44,6 @@ test("a teacher's approved explanation reaches a confused student", async ({ bro
   const students: Page[] = [];
   for (let i = 0; i < 3; i++) {
     const context = await browser.newContext();
-    await serveSlides(context);
     const s = await context.newPage();
     await s.goto(`/join?code=${code}`);
     await s.getByRole("button", { name: "Join" }).click();

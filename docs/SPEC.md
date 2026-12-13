@@ -86,9 +86,9 @@ The split exists because Python is the right home for Pydantic-validated LLM out
 | Piece | Where |
 |---|---|
 | Web app | Vercel |
-| AI service | Render (or Fly) |
+| AI service | Vercel (a second project, Python functions; D-053 replaced Render) |
 | Database | Neon Postgres |
-| Images | Cloudinary |
+| Images | Vercel Blob (D-053 replaced Cloudinary) |
 
 ### Data model (added phase by phase; names may be adjusted to match conventions, tell me if they are)
 
@@ -427,7 +427,7 @@ Phase 6 (pilot) and the pilot parts of Phase 7 are the upgrade from strong to ex
 
 - Get the v1 collaborator's OK to port code, and credit them
 - **Rotate the Neon password leaked in the v1 repo history** (if not done already)
-- Create the new repo under `Arnav000`, plus the Neon, Cloudinary, Render and Vercel projects and API keys
+- Create the new repo under `Arnav000`, plus the Neon and Vercel projects and API keys (D-053 dropped Cloudinary and Render)
 - Get faculty agreement and student consent for a 2–3 lecture pilot
 - **Check whether the university's ethics/IRB approval (or a formal exemption) is needed** for a randomised study with published results
 - Run a recruited marking session with classmates, to get organic eval hotspots before any pilot

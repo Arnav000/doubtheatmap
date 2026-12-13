@@ -11,7 +11,7 @@ from sqlalchemy import Engine, text
 
 from app import generation
 from app.api import router
-from app.generation import BudgetReached, GenerationConfig, process_one, request_explanations
+from app.generation import BudgetReached, GenerationConfig, drain, process_one, request_explanations
 from app.providers import ProviderError, RawResult
 from tests.conftest import SECRET
 from tests.fakes import MODEL, FakeProvider, config, good_output
@@ -422,3 +422,58 @@ def test_review_summary(clean_db: Engine) -> None:
     assert (summary["approved"], summary["rejected"], summary["approvalRate"]) == (1, 1, 0.5)
     assert (summary["meanEditDistance"], summary["edited"]) == (0.25, 1)
     assert summary["costUsd"] == "0.001600"
+
+
+def test_drain_runs_every_queued_job(clean_db: Engine) -> None:
+    teacher, lecture = hot_lecture(clean_db)
+    cfg = config()
+    [a] = request(clean_db, cfg, teacher, lecture)
+    [b] = request(clean_db, cfg, teacher, lecture, key="7.7.1.1", mode="crop_only")
+
+    assert drain(clean_db, cfg) == 2
+    assert {job_row(clean_db, j)["status"] for j in (a.job_id, b.job_id)} == {"done"}
+
+
+def test_drain_stops_claiming_when_its_window_closes(clean_db: Engine) -> None:
+    teacher, lecture = hot_lecture(clean_db)
+    cfg = config()
+    [a] = request(clean_db, cfg, teacher, lecture)
+    [b] = request(clean_db, cfg, teacher, lecture, key="7.7.1.1", mode="crop_only")
+    ticks = iter([0.0, 0.0, 31.0])
+
+    assert drain(clean_db, cfg, claim_seconds=30, clock=lambda: next(ticks)) == 1
+    assert sorted(job_row(clean_db, j)["status"] for j in (a.job_id, b.job_id)) == ["done", "queued"]
+
+
+def test_jobs_run_one_at_a_time_across_drains(clean_db: Engine) -> None:
+    teacher, lecture = hot_lecture(clean_db)
+    cfg = config()
+    [a] = request(clean_db, cfg, teacher, lecture)
+    [b] = request(clean_db, cfg, teacher, lecture, key="7.7.1.1", mode="crop_only")
+    with clean_db.begin() as conn:  # another drain is running job a right now
+        conn.execute(
+            text(
+                """UPDATE "GenerationJob" SET status = 'running', attempts = 1, "lockedAt" = now()
+                   WHERE id = :id"""
+            ),
+            {"id": a.job_id},
+        )
+
+    assert drain(clean_db, cfg) == 0
+    assert job_row(clean_db, b.job_id)["status"] == "queued"
+
+
+def test_drain_endpoint(clean_db: Engine) -> None:
+    teacher, lecture = hot_lecture(clean_db)
+    cfg = config()
+    request(clean_db, cfg, teacher, lecture)
+    app = FastAPI()
+    app.include_router(router)
+    app.state.engine = clean_db
+    app.state.settings = type("S", (), {"internal_secret": SECRET})()
+    app.state.generation = cfg
+    client = TestClient(app)
+
+    assert client.post("/internal/generation/drain", json={}).status_code == 401
+    response = client.post("/internal/generation/drain", json={}, headers={"X-Internal-Secret": SECRET})
+    assert response.status_code == 200 and response.json() == {"processed": 1}

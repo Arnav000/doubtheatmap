@@ -36,7 +36,7 @@ describe.skipIf(!url)("confusion marks (database)", () => {
         name: `Lecture ${tag}`,
         topic: "Test",
         joinCode: `T${tag}${Math.random().toString(36).slice(2, 7).toUpperCase()}`,
-        pdfPublicId: `test/${tag}-${crypto.randomUUID()}`,
+        pdfUrl: `https://example.test/${tag}-${crypto.randomUUID()}.pdf`,
         pageCount: pages,
         slides: {
           create: Array.from({ length: pages }, (_, i) => ({ slideNumber: i + 1, imageUrl: `https://x/${i + 1}.jpg` })),

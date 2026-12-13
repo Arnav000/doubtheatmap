@@ -85,7 +85,9 @@ class ClaudeProvider:
         if client is None:
             import anthropic
 
-            client = anthropic.Anthropic(timeout=180.0, max_retries=2)
+            # Short enough that a job claimed late in a drain still ends inside
+            # Vercel's 300 s function limit (see app/generation.py drain).
+            client = anthropic.Anthropic(timeout=60.0, max_retries=1)
         self.model = model
         self.client = client
         # Off for the Phase 5 ablation, where a silent model swap would mix results.
@@ -179,7 +181,8 @@ class GeminiProvider:
         if client is None:
             from google import genai
 
-            client = genai.Client()  # reads GEMINI_API_KEY
+            # Reads GEMINI_API_KEY. 60 s per call, for the same reason as Claude's.
+            client = genai.Client(http_options=genai.types.HttpOptions(timeout=60_000))
         self.model = model
         self.client = client
 

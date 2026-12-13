@@ -1,16 +1,18 @@
+import { after } from "next/server";
 import { z } from "zod";
 import { currentTeacherId } from "@/lib/auth";
-import { callAiService } from "@/lib/ai-service";
+import { callAiService, drainGeneration } from "@/lib/ai-service";
 import { db } from "@/lib/db";
 import { env } from "@/lib/env";
-import { CONTEXT_MODES } from "@/lib/explanations";
+import { CONTEXT_MODES, type LectureExplanations } from "@/lib/explanations";
 import { GRID_SIZES } from "@/lib/heatmap";
 import { notFound, parseJson, unauthorized } from "@/lib/http";
 import { isUuid } from "@/lib/paths";
 
-// Queuing a job downloads the slide image first (to key the cache), which can
-// take a while when Cloudinary renders a PDF page for the first time.
+// Queuing a job downloads the slide image first (to key the cache).
 const REQUEST_TIMEOUT_MS = 30_000;
+
+export const maxDuration = 300;
 
 // The browser names a hotspot by its key; it never sends a bbox or counts.
 // The AI service recomputes the hotspot, freezes it and queues a job.
@@ -42,7 +44,13 @@ async function authorise(ctx: Ctx): Promise<{ id: string; teacherId: string } | 
 export async function GET(_request: Request, ctx: Ctx) {
   const auth = await authorise(ctx);
   if ("error" in auth) return auth.error;
-  return callAiService(`/internal/lectures/${auth.id}/explanations`, auth.teacherId);
+  const res = await callAiService(`/internal/lectures/${auth.id}/explanations`, auth.teacherId);
+  if (res.ok) {
+    // Jobs still pending may have lost their function to a timeout: restart them.
+    const data = (await res.clone().json().catch(() => null)) as LectureExplanations | null;
+    if (data?.items?.some((i) => i.job.status === "queued" || i.job.status === "running")) after(drainGeneration);
+  }
+  return res;
 }
 
 /** "Explain this" (`key` given) or "Explain all hotspots on this slide" (no `key`). */
@@ -51,9 +59,11 @@ export async function POST(request: Request, ctx: Ctx) {
   if ("error" in auth) return auth.error;
   const parsed = await parseJson(request, ExplainRequest);
   if ("error" in parsed) return parsed.error;
-  return callAiService(`/internal/lectures/${auth.id}/explanations`, auth.teacherId, {
+  const res = await callAiService(`/internal/lectures/${auth.id}/explanations`, auth.teacherId, {
     method: "POST",
     body: parsed.data,
     timeoutMs: REQUEST_TIMEOUT_MS,
   });
+  if (res.ok) after(drainGeneration);
+  return res;
 }

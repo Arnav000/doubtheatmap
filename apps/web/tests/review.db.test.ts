@@ -76,7 +76,7 @@ describe.skipIf(!url)("teacher review (database)", () => {
         name: "L",
         topic: "T",
         joinCode: `R${Math.random().toString(36).slice(2, 7).toUpperCase()}`,
-        pdfPublicId: `test/${crypto.randomUUID()}`,
+        pdfUrl: `https://example.test/${crypto.randomUUID()}.pdf`,
         pageCount: 1,
         slides: { create: [{ slideNumber: 1, imageUrl: "https://x/1.jpg" }] },
       },

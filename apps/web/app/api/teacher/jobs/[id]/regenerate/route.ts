@@ -1,9 +1,12 @@
+import { after } from "next/server";
 import { currentTeacherId } from "@/lib/auth";
-import { callAiService } from "@/lib/ai-service";
+import { callAiService, drainGeneration } from "@/lib/ai-service";
 import { db } from "@/lib/db";
 import { env } from "@/lib/env";
 import { notFound, unauthorized } from "@/lib/http";
 import { isUuid } from "@/lib/paths";
+
+export const maxDuration = 300;
 
 /**
  * Asks for a new draft of the same frozen hotspot, from a finished job (done
@@ -22,5 +25,7 @@ export async function POST(_request: Request, ctx: RouteContext<"/api/teacher/jo
   });
   if (!owned) return notFound("Job not found.");
 
-  return callAiService(`/internal/jobs/${id}/regenerate`, teacherId, { method: "POST", timeoutMs: 30_000 });
+  const res = await callAiService(`/internal/jobs/${id}/regenerate`, teacherId, { method: "POST", timeoutMs: 30_000 });
+  if (res.ok) after(drainGeneration);
+  return res;
 }

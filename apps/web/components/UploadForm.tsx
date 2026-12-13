@@ -1,35 +1,11 @@
 "use client";
 
 import { useRouter } from "next/navigation";
+import { upload } from "@vercel/blob/client";
 import { useState, type FormEvent } from "react";
 import { ErrorText, Field, PrimaryButton, postJson } from "@/components/ui";
 
-interface SignedUpload {
-  publicId: string;
-  maxBytes: number;
-  uploadUrl: string;
-  fields: Record<string, string | number>;
-}
-
-/** Uploads straight to Cloudinary with progress, so no PDF bytes pass through
- * a Vercel function (whose request body limit is far below a lecture deck). */
-function uploadToCloudinary(signed: SignedUpload, file: File, onProgress: (pct: number) => void): Promise<void> {
-  const body = new FormData();
-  for (const [key, value] of Object.entries(signed.fields)) body.append(key, String(value));
-  body.append("file", file);
-
-  return new Promise((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open("POST", signed.uploadUrl);
-    xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(Math.round((e.loaded / e.total) * 100));
-    xhr.onload = () =>
-      xhr.status >= 200 && xhr.status < 300 ? resolve() : reject(new Error("The upload failed. Check the file and try again."));
-    xhr.onerror = () => reject(new Error("The upload failed. Check your connection and try again."));
-    xhr.send(body);
-  });
-}
-
-export function UploadForm() {
+export function UploadForm({ uploadPrefix }: { uploadPrefix: string }) {
   const router = useRouter();
   const [file, setFile] = useState<File | null>(null);
   const [error, setError] = useState("");
@@ -42,18 +18,19 @@ export function UploadForm() {
     const form = new FormData(event.currentTarget);
     setError("");
     try {
-      const signed = await postJson<SignedUpload>("/api/teacher/uploads/sign");
-      // Early check for a friendlier message; the server re-checks the real size.
-      if (file.size > signed.maxBytes) {
-        throw new Error(`The PDF is larger than ${Math.round(signed.maxBytes / (1024 * 1024))} MB.`);
-      }
       setStage("uploading");
-      await uploadToCloudinary(signed, file, setProgress);
+      const pathname = `${uploadPrefix}${crypto.randomUUID()}.pdf`;
+      await upload(pathname, file, {
+        access: "public",
+        handleUploadUrl: "/api/teacher/uploads",
+        contentType: "application/pdf",
+        onUploadProgress: ({ percentage }) => setProgress(Math.round(percentage)),
+      });
       setStage("saving");
       const { lecture } = await postJson<{ lecture: { id: string } }>("/api/teacher/lectures", {
         name: form.get("name"),
         topic: form.get("topic"),
-        publicId: signed.publicId,
+        pathname,
       });
       router.push(`/teacher/lectures/${lecture.id}`);
     } catch (err) {

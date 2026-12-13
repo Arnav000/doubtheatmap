@@ -88,7 +88,7 @@ jobs:
       - run: pytest -q
         working-directory: services/ai
 
-  # One Playwright test of the whole flow, with the model and Cloudinary faked
+  # One Playwright test of the whole flow, with the model and Vercel Blob faked
   # (apps/web/e2e). It starts the built app, the AI service and the fake itself.
   e2e:
     runs-on: ubuntu-latest
@@ -108,6 +108,8 @@ jobs:
       E2E_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/doubtheatmap_e2e
       E2E_PYTHON: python
       NEXT_TELEMETRY_DISABLED: "1"
+      # Built into the browser code, so the upload goes to e2e/fake-blob.mjs.
+      NEXT_PUBLIC_VERCEL_BLOB_API_URL: https://127.0.0.1:4011/api/blob
     defaults:
       run:
         working-directory: apps/web

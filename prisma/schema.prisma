@@ -74,7 +74,8 @@ model Lecture {
   name         String
   topic        String
   joinCode     String        @unique
-  pdfPublicId  String        @unique
+  // The uploaded PDF in Vercel Blob (D-053).
+  pdfUrl       String        @unique
   pageCount    Int
   // Phase 1 live mode: the slide the teacher is presenting (null = not live).
   currentSlide Int?
@@ -82,11 +83,9 @@ model Lecture {
   // (treatment) or only its quiz (control), by a hash of their ids (D-044).
   // Locked once any student has opened an explanation.
   holdout      Boolean       @default(false)
-  // Text extraction queue state. The AI worker claims rows in `pending`
-  // (or `running` with a stale lock) using FOR UPDATE SKIP LOCKED.
+  // Slide preparation: `pending` until the AI service has rendered the pages
+  // and read their text, during the upload request (D-053).
   textStatus   TextStatus    @default(pending)
-  textAttempts Int           @default(0)
-  textLockedAt DateTime?     @db.Timestamptz(3)
   textError    String?
   createdAt    DateTime      @default(now()) @db.Timestamptz(3)
   slides       Slide[]

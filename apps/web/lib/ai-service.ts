@@ -18,7 +18,7 @@ const DEFAULT_TIMEOUT_MS = 10_000;
  */
 export async function callAiService(
   path: string,
-  teacherId: string,
+  teacherId: string | null,
   init: { method?: "GET" | "POST"; body?: unknown; timeoutMs?: number } = {},
 ): Promise<Response> {
   const service = env.aiService();
@@ -36,7 +36,7 @@ export async function callAiService(
       method,
       headers: {
         "X-Internal-Secret": service.secret,
-        "X-Teacher-Id": teacherId,
+        ...(teacherId === null ? {} : { "X-Teacher-Id": teacherId }),
         "X-Request-Id": requestId,
         ...(init.body === undefined ? {} : { "Content-Type": "application/json" }),
       },
@@ -84,4 +84,19 @@ export async function callAiService(
   const detail = (payload as { detail?: unknown } | null)?.detail;
   const message = typeof detail === "string" ? detail : "Invalid request.";
   return Response.json({ error: message }, { status: res.status >= 500 ? 502 : res.status });
+}
+
+/**
+ * Runs queued explanation jobs (the AI service claims them for 30 s, and the
+ * last one may run a few minutes more). Call it inside
+ * `after()`: jobs are claimed with SKIP LOCKED, so concurrent drains are safe.
+ * Failures are logged, never thrown.
+ */
+export async function drainGeneration(): Promise<void> {
+  const res = await callAiService("/internal/generation/drain", null, {
+    method: "POST",
+    body: {},
+    timeoutMs: 290_000,
+  });
+  if (!res.ok) log("warn", "generation drain failed", { status: res.status });
 }

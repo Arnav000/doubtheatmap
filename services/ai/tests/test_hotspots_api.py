@@ -27,10 +27,15 @@ def seed(engine: Engine, email: str = "t@example.com", code: str = "HOT234", sli
         ).scalar_one()
         lecture_id = conn.execute(
             text(
-                """INSERT INTO "Lecture" ("teacherId", name, topic, "joinCode", "pdfPublicId", "pageCount")
+                """INSERT INTO "Lecture" ("teacherId", name, topic, "joinCode", "pdfUrl", "pageCount")
                    VALUES (:t, 'L', 'Topic', :code, :pid, :n) RETURNING id"""
             ),
-            {"t": teacher_id, "code": code, "pid": f"pdf/{code}", "n": slides},
+            {
+                "t": teacher_id,
+                "code": code,
+                "pid": f"https://blob.test/{code}.pdf",
+                "n": slides,
+            },
         ).scalar_one()
         slide_ids = [
             str(

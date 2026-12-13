@@ -12,40 +12,39 @@ GIF: to record.
 ```mermaid
 flowchart LR
     B[Browser]
-    CL[(Cloudinary<br/>PDFs and slide images)]
+    BL[(Vercel Blob<br/>PDFs and slide images)]
     subgraph WEB[apps/web: Next.js and Prisma]
         W[auth, marks, heatmap,<br/>teacher review, student view,<br/>pilot dashboard]
     end
     PG[(Postgres)]
     subgraph AI[services/ai: FastAPI]
         API[internal API<br/>hotspot detection]
-        GW[generation worker thread<br/>context bundle, validation,<br/>one repair retry]
-        TW[text-extraction worker]
+        PR[slide preparation<br/>PDF pages to JPEGs and text]
+        GD[generation drain<br/>context bundle, validation,<br/>one repair retry]
     end
     M[Model provider<br/>Claude or Gemini]
 
     B -->|pages and API routes| W
-    B -->|signed direct PDF upload| CL
+    B -->|direct PDF upload, server-issued token| BL
     W -->|Prisma| PG
-    W -->|signs upload, re-checks file| CL
     W -->|internal HTTP<br/>X-Internal-Secret, X-Request-Id| API
-    API --> PG
+    W -->|after upload| PR
+    W -->|after a teacher queues jobs| GD
+    PR -->|reads PDF, writes JPEGs| BL
+    PR --> PG
     API -->|queues job| PG
-    PG -->|FOR UPDATE SKIP LOCKED| GW
-    PG --> TW
-    GW -->|image crop and slide text| M
-    GW --> CL
-    TW -->|signed download| CL
+    PG -->|FOR UPDATE SKIP LOCKED| GD
+    GD -->|image crop and slide text| M
 ```
 
-The browser never talks to the AI service. Next.js checks the session and ownership, then calls it with a shared secret and a fresh request id. The job queue is a table in Postgres, so there is no broker to run.
+The browser never talks to the AI service. Next.js checks the session and ownership, then calls it with a shared secret and a fresh request id. The job queue is a table in Postgres, so there is no broker to run, and nothing runs in the background: both services are Vercel functions, and work happens inside requests (D-053).
 
 ## How the pipeline works
 
 1. Students mark spots on slides. A server-issued anonymous ID identifies each student, and each slide takes at most 3 marks per student.
 2. The AI service turns marks into a grid of unique students per cell and finds clusters of cells that at least `max(3, 15% of active students)` marked. These are the hotspots.
 3. The teacher clicks Explain on a hotspot. The service recomputes that hotspot itself (the browser sends only grid cells), freezes it as a snapshot and queues a generation job in one transaction. Nothing is generated unless a teacher asks.
-4. The worker claims the job, crops the region (with 10% padding) and builds a context bundle for the configured mode: the crop only, the crop and the whole slide, or those plus the neighbouring slides' text. Slide text goes into the prompt as data.
+4. Next.js then asks the AI service to drain the queue. The drain claims the job, crops the region (with 10% padding) and builds a context bundle for the configured mode: the crop only, the crop and the whole slide, or those plus the neighbouring slides' text. Slide text goes into the prompt as data.
 5. The model is called with a versioned prompt (`services/ai/prompts/explain_v1.md`). The reply is checked against the JSON schema, then by Pydantic (at most 120 words, exactly 2 quiz items, and so on). If it fails, there is one repair attempt. Refusals and output still invalid after repair are stored as failed drafts, with the raw output.
 6. The result is a draft: what the region shows, the likely confusion, an explanation and a 2-question quiz. Every call's tokens, cost and latency are recorded, and spend is capped per lecture. Identical requests reuse the earlier job.
 7. The teacher approves, edits then approves, rejects or regenerates. Every action is logged, with the edit distance from the model's text.
@@ -58,10 +57,9 @@ The browser never talks to the AI service. Next.js checks the session and owners
   - Sessions are signed cookies.
   - Logins are rate-limited.
 - **Lecture upload:**
-  - The PDF goes straight from the browser to Cloudinary, with a server-signed upload.
-  - The server then re-checks the file's type, size and page count.
-  - The upload produces a join code and one slide per page.
-- **Slide text:** the AI service reads each page's text in the background, and the lecture page shows its progress.
+  - The PDF goes straight from the browser to Vercel Blob, with a short-lived upload token the server issues for the teacher's own folder.
+  - The server then re-checks the file's type and size, and the AI service checks the page count.
+  - In the same request, the AI service renders every page to a JPEG and reads its text, so the lecture is complete when the upload returns. The upload produces a join code and one slide per page.
 - **Students:** join with the code or a QR code, and get an anonymous server-issued ID.
   - They tap the spots on a slide that confuse them (up to 3 per slide), or mark the whole slide.
   - A tap shows as "saving" until the server confirms it, and marks are restored on reload.
@@ -78,7 +76,7 @@ The browser never talks to the AI service. Next.js checks the session and owners
 
 > **Not yet verified against a real model:** generation runs end to end locally and in the end-to-end test with a fake model, and both provider adapters are tested against fake SDK clients. No call to a real Claude or Gemini API has been made yet.
 
-> **Not yet verified end to end:** the real Cloudinary path (upload, page images, the worker downloading the PDF, slide text filled in). It is covered by unit tests, and the worker is tested against a real migrated Postgres with a fake download, but it hasn't run against a live Cloudinary account yet.
+> **Not yet verified against a live Blob store:** uploads, slide rendering and the drain run end to end in the end-to-end test against a fake Blob API that follows `@vercel/blob`'s requests, and the AI service's dependencies have been built and run on Vercel. Nothing has run against a real Blob store yet.
 
 ## Results
 
@@ -138,7 +136,7 @@ Not run yet. Each lecture's recorded AI cost is on its pilot dashboard (`/teache
 
 ```
 apps/web/       Next.js 16 (App Router): UI, auth, upload, lectures, review, dashboard. Prisma 7.
-services/ai/    FastAPI + SQLAlchemy: text-extraction and generation workers, hotspot detection,
+services/ai/    FastAPI + SQLAlchemy: slide preparation, the generation queue, hotspot detection,
                 versioned prompts (services/ai/prompts/), internal API.
 services/ai/eval/  The offline evaluation CLI and the pilot analysis. Results go in services/ai/eval/results/.
 prisma/         schema.prisma + migrations: the only source of truth for the database.
@@ -153,7 +151,7 @@ Demo teacher account: not available yet. There is no deployment. A link and a th
 
 ## Run it locally
 
-You need Node 24+ and Python 3.12+. You also need a Postgres database (a Neon branch, or `npx prisma dev` for a local one) and a Cloudinary account.
+You need Node 24+ and Python 3.12+. You also need a Postgres database (a Neon branch, or `npx prisma dev` for a local one) and a Vercel Blob store (free on Vercel's Hobby plan; its read-write token works from localhost).
 
 **Web app** (http://localhost:3000):
 
@@ -169,14 +167,14 @@ npm run dev
 
 ```bash
 cd services/ai
-cp .env.example .env          # same database and Cloudinary account as the web app
+cp .env.example .env          # same database and Blob token as the web app
 python -m venv .venv
 .venv/Scripts/activate        # macOS/Linux: source .venv/bin/activate
 pip install -e ".[dev]"
 uvicorn app.main:app --env-file .env --reload
 ```
 
-The two services share `INTERNAL_SECRET` (at least 32 characters). Next.js sends it to the AI service on every call; the browser never talks to the AI service. Set `AI_SERVICE_URL` and `INTERNAL_SECRET` in `apps/web/.env` too. Without Cloudinary keys, run the AI service with `WORKER_ENABLED=false`: hotspots work, text extraction doesn't. Explanations need `AI_PROVIDER`, `AI_MODEL` and that provider's API key in `services/ai/.env`. Without them the drafts panel says generation isn't configured.
+The two services share `INTERNAL_SECRET` (at least 32 characters). Next.js sends it to the AI service on every call; the browser never talks to the AI service. Set `AI_SERVICE_URL` and `INTERNAL_SECRET` in `apps/web/.env` too. Uploads need `BLOB_READ_WRITE_TOKEN` in both `.env` files. Explanations need `AI_PROVIDER`, `AI_MODEL` and that provider's API key in `services/ai/.env`. Without them the drafts panel says generation isn't configured.
 
 > **Local database note:** `npx prisma dev` runs PGlite, which serves one connection at a time. With both services pointed at it, a request now and then fails with a Postgres protocol error and succeeds on the next refresh. I've only seen this on `prisma dev`; CI's Postgres 17 runs both services' tests cleanly.
 
@@ -200,7 +198,7 @@ CI runs all of the above against real Postgres databases that Prisma has migrate
 One Playwright test walks the whole path with the AI provider faked: teacher uploads, student joins and marks, hotspot appears, teacher explains and approves, student sees the explanation. From `apps/web`:
 
 ```bash
-npm run build
+NEXT_PUBLIC_VERCEL_BLOB_API_URL=https://127.0.0.1:4011/api/blob npm run build
 npx playwright test
 ```
 
@@ -209,7 +207,7 @@ It needs two environment variables:
 - `E2E_DATABASE_URL`: a migrated Postgres. It must allow several connections, so not the single-connection `prisma dev` database.
 - `E2E_PYTHON`: the path to the AI service's Python interpreter.
 
-The test starts three servers itself: the built app on :3100, the AI service with a fake model on :8100 (`services/ai/tests/e2e_server.py`), and a fake Cloudinary on :4010 (`apps/web/e2e/fake-cloudinary.mjs`, HTTPS with a throwaway self-signed certificate).
+The test starts three servers itself: the built app on :3100, the AI service with a fake model on :8100 (`services/ai/tests/e2e_server.py`), and a fake Vercel Blob API (`apps/web/e2e/fake-blob.mjs`): plain HTTP on :4010 for the two servers, and HTTPS with a throwaway self-signed certificate on :4011 for the browser, which streams its upload and so needs HTTP/2. The build bakes the browser's Blob address in, hence the variable above.
 
 ## Offline evaluation
 

@@ -20,13 +20,6 @@ export const env = {
   databaseUrl: () => required("DATABASE_URL"),
   sessionSecret: () => required("SESSION_SECRET"),
   participantSecret: () => required("PARTICIPANT_SECRET"),
-  cloudinary: () => ({
-    cloudName: required("CLOUDINARY_CLOUD_NAME"),
-    apiKey: required("CLOUDINARY_API_KEY"),
-    apiSecret: required("CLOUDINARY_API_SECRET"),
-    /** Only the end-to-end test sets this, to a local fake of Cloudinary's API. */
-    apiPrefix: process.env.CLOUDINARY_API_PREFIX?.replace(/\/+$/, "") || "https://api.cloudinary.com",
-  }),
   /** The AI service, or null when it isn't configured (hotspots then show as unavailable). */
   aiService: () => {
     const url = process.env.AI_SERVICE_URL;

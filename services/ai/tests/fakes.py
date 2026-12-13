@@ -8,11 +8,42 @@ from typing import Any
 
 import pymupdf
 
+from app.blob import BlobStore
 from app.bundle import Bundle
 from app.generation import GenerationConfig
 from app.providers import ProviderError, RawResult, Repair
 
 MODEL = "gemini-3.5-flash-lite"
+
+
+class FakeBlobStore(BlobStore):
+    """Keeps uploads in memory. `fail_after` uploads, the next one raises."""
+
+    def __init__(self, fail_after: int | None = None) -> None:
+        super().__init__(token="vercel_blob_rw_fakestore_x")
+        object.__setattr__(self, "files", {})
+        object.__setattr__(self, "fail_after", fail_after)
+
+    files: dict[str, tuple[bytes, str]]
+    fail_after: int | None
+
+    def put(self, pathname: str, data: bytes, content_type: str) -> str:
+        if self.fail_after is not None and len(self.files) >= self.fail_after:
+            raise RuntimeError("blob store unavailable")
+        url = f"https://fakestore.public.blob.vercel-storage.com/{pathname}"
+        self.files[url] = (data, content_type)
+        return url
+
+    def delete(self, urls: list[str]) -> None:
+        for url in urls:
+            self.files.pop(url, None)
+
+
+class FakeDownloads(dict[str, bytes]):
+    """url -> bytes; called like app.blob.download."""
+
+    def __call__(self, url: str) -> bytes:
+        return self[url]
 
 
 def slide_png(width: int = 1600, height: int = 900) -> bytes:

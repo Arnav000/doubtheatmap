@@ -1,5 +1,4 @@
 import logging
-import threading
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -8,18 +7,16 @@ from fastapi import FastAPI, Request, Response
 from starlette.middleware.base import RequestResponseEndpoint
 
 from app.api import router
+from app.blob import download
 from app.bundle import fetch_image
-from app.cloudinary import download_pdf
 from app.config import load_settings
 from app.db import make_engine
 from app.generation import GenerationConfig
-from app.generation import run_forever as run_generation
 from app.logs import clean_request_id, request_id
 from app.logs import setup as setup_logging
 from app.pricing import check_priced
 from app.prompts import DEFAULT_PROMPT_VERSION, load_prompt
 from app.providers import make_provider
-from app.worker import run_forever
 
 setup_logging()
 log = logging.getLogger(__name__)
@@ -28,22 +25,13 @@ log = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = load_settings()
-    engine = make_engine(settings.database_url)
+    # Many short-lived instances share Neon's pooled URL (a transaction pooler),
+    # so no server-side prepared statements (D-053).
+    engine = make_engine(settings.database_url, prepare_threshold=None)
     app.state.settings = settings
     app.state.engine = engine
-    stop = threading.Event()
-    worker: threading.Thread | None = None
-    if settings.cloudinary is not None:  # set exactly when the worker is enabled
-        creds = settings.cloudinary
-        worker = threading.Thread(
-            target=run_forever,
-            args=(engine, settings, lambda public_id: download_pdf(public_id, creds), stop),
-            name="text-extraction-worker",
-            daemon=True,
-        )
-        worker.start()
+    app.state.download = download
     app.state.generation = None
-    generator: threading.Thread | None = None
     cfg: GenerationConfig | None = None
     if settings.ai_provider and settings.ai_model:
         try:
@@ -62,20 +50,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         except Exception:
             # Generation stays off (the API answers 503), but hotspots keep working.
             log.exception("AI generation is misconfigured and turned off")
-    if cfg is not None:
-        app.state.generation = cfg
-        generator = threading.Thread(
-            target=run_generation,
-            args=(engine, cfg, stop, settings.worker_poll_seconds),
-            name="generation-worker",
-            daemon=True,
-        )
-        generator.start()
+    app.state.generation = cfg
     yield
-    stop.set()
-    for thread in (worker, generator):
-        if thread is not None:
-            thread.join(timeout=10)
     engine.dispose()
 
 

@@ -1,4 +1,14 @@
+import { Suspense } from "react";
+import { redirect } from "next/navigation";
 import { UploadForm } from "@/components/UploadForm";
+import { currentTeacherId } from "@/lib/auth";
+import { teacherUploadPrefix } from "@/lib/upload";
+
+async function Form() {
+  const teacherId = await currentTeacherId();
+  if (!teacherId) redirect("/login");
+  return <UploadForm uploadPrefix={teacherUploadPrefix(teacherId)} />;
+}
 
 export default function UploadPage() {
   return (
@@ -7,7 +17,9 @@ export default function UploadPage() {
       <p className="mb-8 text-sm text-ink-muted">
         Upload your slides as a PDF. Each page becomes a slide students can mark.
       </p>
-      <UploadForm />
+      <Suspense fallback={null}>
+        <Form />
+      </Suspense>
     </div>
   );
 }

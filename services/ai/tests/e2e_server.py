@@ -1,8 +1,9 @@
 """The AI service for the end-to-end test: the real app, database, queue and
-worker, with only the model and the slide image download faked. No API key,
-no call to a model provider or Cloudinary.
+slide rendering, with only the model faked and Blob pointed at the fake in
+apps/web/e2e/fake-blob.mjs. No API key, no call to a model provider.
 
-    python -m tests.e2e_server   # reads DATABASE_URL, INTERNAL_SECRET, PORT
+    python -m tests.e2e_server   # reads DATABASE_URL, INTERNAL_SECRET, PORT,
+                                 # BLOB_READ_WRITE_TOKEN, VERCEL_BLOB_API_URL
 """
 
 import os
@@ -10,15 +11,12 @@ import os
 import uvicorn
 
 import app.main as main
-from tests.fakes import MODEL, FakeProvider, slide_png
+from tests.fakes import MODEL, FakeProvider
 
 os.environ.setdefault("AI_PROVIDER", "gemini")
 os.environ.setdefault("AI_MODEL", MODEL)
-os.environ.setdefault("WORKER_ENABLED", "false")  # text extraction needs Cloudinary
-os.environ.setdefault("WORKER_POLL_SECONDS", "0.5")
 
 main.make_provider = lambda name, model, **kw: FakeProvider(model=model)  # type: ignore[attr-defined]
-main.fetch_image = lambda url: slide_png()  # type: ignore[attr-defined]
 
 if __name__ == "__main__":
     # log_config=None keeps app.logs' JSON setup instead of uvicorn's own.

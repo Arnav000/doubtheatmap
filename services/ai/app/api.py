@@ -15,6 +15,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, R
 from pydantic import BaseModel, Field
 from sqlalchemy import Engine, text
 
+from app import prepare
 from app.config import Settings
 from app.dashboard import dashboard, export_csv
 from app.generation import (
@@ -23,6 +24,7 @@ from app.generation import (
     ContextModeName,
     GenerationConfig,
     JobBusy,
+    drain,
     lecture_spend,
     list_explanations,
     owns_lecture,
@@ -255,3 +257,42 @@ def get_export(lecture_id: uuid.UUID, engine: EngineDep, teacher_id: TeacherId) 
             "Cache-Control": "private, no-store",
         },
     )
+
+
+class PrepareIn(BaseModel):
+    maxPages: int = Field(ge=1, le=1000)
+
+
+class PreparedOut(BaseModel):
+    pageCount: int
+
+
+@router.post("/lectures/{lecture_id}/prepare")
+def prepare_slides(
+    lecture_id: uuid.UUID, body: PrepareIn, request: Request, engine: EngineDep, teacher_id: TeacherId
+) -> PreparedOut:
+    """Renders and reads the lecture's PDF into slides (D-053). 422 with a
+    message for the teacher when the file can't be used."""
+    settings: Settings = request.app.state.settings
+    if settings.blob is None:
+        raise HTTPException(status_code=503, detail="Slide storage isn't configured.")
+    try:
+        n = prepare.prepare_lecture(
+            engine, settings.blob, request.app.state.download, str(lecture_id), str(teacher_id), body.maxPages
+        )
+    except prepare.LectureNotFound:
+        raise HTTPException(status_code=404, detail="Lecture not found.") from None
+    except prepare.PrepareRejected as e:
+        raise HTTPException(status_code=422, detail=str(e)) from None
+    return PreparedOut(pageCount=n)
+
+
+class DrainedOut(BaseModel):
+    processed: int
+
+
+@router.post("/generation/drain")
+def drain_generation(engine: EngineDep, cfg: GenerationDep) -> DrainedOut:
+    """Runs queued explanation jobs. Only a teacher's request queues one, so
+    calling this never starts generation on its own."""
+    return DrainedOut(processed=drain(engine, cfg))

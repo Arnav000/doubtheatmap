@@ -9,7 +9,7 @@ from sqlalchemy import Engine, text
 from app.api import router
 from app.config import Settings
 from app.db import make_engine
-from tests.fakes import config
+from tests.fakes import FakeBlobStore, FakeDownloads, config
 
 SECRET = "test-internal-secret-at-least-32-characters"
 
@@ -43,11 +43,8 @@ def client(clean_db: Engine) -> TestClient:
     app.state.settings = Settings(
         database_url="unused",
         internal_secret=SECRET,
-        cloudinary=None,
-        worker_enabled=False,
-        worker_poll_seconds=0,
-        text_max_attempts=1,
-        text_stale_lock_seconds=600,
+        blob=FakeBlobStore(),
     )
+    app.state.download = FakeDownloads()
     app.state.generation = config()
     return TestClient(app)
