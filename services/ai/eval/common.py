@@ -10,6 +10,7 @@ Layout (relative to services/ai):
 import argparse
 import hashlib
 import json
+import re
 import subprocess
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
@@ -24,6 +25,7 @@ from app.explain_schema import ExplanationOut
 EVAL_DIR = Path(__file__).resolve().parent
 DATA_DIR = EVAL_DIR / "data"
 RESULTS_DIR = EVAL_DIR / "results"
+RESULTS_PATH = "services/ai/eval/results"  # from the repository root
 
 LABEL_CORRECT = ("yes", "partial", "no")
 LABEL_YES_NO = ("yes", "no")
@@ -42,6 +44,11 @@ def sha256_file(path: Path) -> str:
     return sha256_bytes(path.read_bytes())
 
 
+def file_safe(model: str) -> str:
+    """A model id as part of a file name (open-weights ids look like "org/model")."""
+    return re.sub(r"[^\w.-]", "_", model)
+
+
 def now_iso() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
@@ -55,7 +62,10 @@ def git_info() -> dict[str, Any]:
         ).stdout.strip()
 
     try:
-        return {"git_sha": git("rev-parse", "HEAD"), "git_dirty": bool(git("status", "--porcelain"))}
+        # The eval's own output files don't count as changes, or every run after
+        # the first would look dirty. (eval/data is gitignored.)
+        status = git("status", "--porcelain", "--", ":(top)", f":(top,exclude){RESULTS_PATH}")
+        return {"git_sha": git("rev-parse", "HEAD"), "git_dirty": bool(status)}
     except (OSError, subprocess.CalledProcessError):
         return {"git_sha": "unknown", "git_dirty": None}
 

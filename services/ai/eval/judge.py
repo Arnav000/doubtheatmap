@@ -22,6 +22,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 
 from app.bundle import Bundle
 from app.generation import Usage
+from app.pricing import cost_usd
 from app.prompts import JUDGE_PARAMS, PROMPTS_DIR, as_data, load_prompt
 from app.providers import Provider, ProviderError, Repair, make_provider
 from eval.common import (
@@ -30,6 +31,7 @@ from eval.common import (
     EvalSet,
     ResultLog,
     cli,
+    file_safe,
     format_output,
     git_info,
     load_set,
@@ -39,7 +41,7 @@ from eval.common import (
     sha256_file,
 )
 from eval.label import load_runs
-from eval.run import call_with_retries
+from eval.run import EST_TOKENS_IN, EST_TOKENS_OUT, call_with_retries
 
 JUDGE_VERSION = "judge_v1"
 
@@ -155,41 +157,47 @@ def judge(
         "fallbacks": False,
         "started_at": now_iso(),
     } | git_info()
-    path = out_dir / f"judge_{eval_set.sha256[:8]}_{provider.model}.jsonl"
+    path = out_dir / f"judge_{eval_set.sha256[:8]}_{file_safe(provider.model)}.jsonl"
     results = ResultLog(path, header, ("set_sha256", "model", "prompt_version", "prompt_sha256"))
     done = {(r["run"], r["key"]) for r in results.records}
     items = {i.key: i for i in eval_set.items}
     spent = sum((Decimal(r["cost_usd"]) for r in results.records), Decimal(0))
 
+    todo: list[tuple[str, dict[str, Any]]] = []
     for run_name, run_header, records in load_runs(eval_set, run_paths):
-        if run_header["provider"] == provider.name:
+        if run_header["model"] == provider.model:
+            log(f"Warning: {run_name} was made by the judge's own model ({provider.model}).")
+        elif run_header["provider"] == provider.name:
             log(f"Note: {run_name} is from the judge's own model family ({provider.name}).")
-        for r in records:
-            if r["status"] != "ok" or (run_name, r["key"]) in done:
-                continue
-            if spent >= max_cost:
-                log(f"Stopped: spent ${spent:.4f}, cap ${max_cost}. Raise --max-cost to resume.")
-                return path
-            bundle = judge_bundle(eval_set, items[r["key"]], r["parsed"])
-            try:
-                verdict, usage, error = call_with_retries(partial(grade, provider, bundle), sleep)
-            except ProviderError as e:
-                log(f"  {run_name} {r['key']}: not judged ({e})")
-                continue
-            spent += usage.cost
-            results.append(
-                {
-                    "run": run_name,
-                    "key": r["key"],
-                    "verdict": verdict.model_dump() if verdict else None,
-                    "error": error,
-                    "answered_model": usage.model,
-                    "tokens_in": usage.tokens_in,
-                    "tokens_out": usage.tokens_out,
-                    "latency_ms": usage.latency_ms,
-                    "cost_usd": str(usage.cost),
-                }
-            )
+        todo += [(run_name, r) for r in records if r["status"] == "ok" and (run_name, r["key"]) not in done]
+    estimate = cost_usd(provider.model, EST_TOKENS_IN, EST_TOKENS_OUT) * len(todo)
+    log(f"{len(done)} judged, {len(todo)} to judge. Rough cost ${estimate:.2f}.")
+    log(f"Spent so far ${spent:.4f}; cap ${max_cost}.")
+
+    for run_name, r in todo:
+        if spent >= max_cost:
+            log(f"Stopped: spent ${spent:.4f}, cap ${max_cost}. Raise --max-cost to resume.")
+            return path
+        bundle = judge_bundle(eval_set, items[r["key"]], r["parsed"])
+        try:
+            verdict, usage, error = call_with_retries(partial(grade, provider, bundle), sleep)
+        except ProviderError as e:
+            log(f"  {run_name} {r['key']}: not judged ({e})")
+            continue
+        spent += usage.cost
+        results.append(
+            {
+                "run": run_name,
+                "key": r["key"],
+                "verdict": verdict.model_dump() if verdict else None,
+                "error": error,
+                "answered_model": usage.model,
+                "tokens_in": usage.tokens_in,
+                "tokens_out": usage.tokens_out,
+                "latency_ms": usage.latency_ms,
+                "cost_usd": str(usage.cost),
+            }
+        )
     log(f"Wrote {path} ({len(results.records)} verdicts, ${spent:.4f}).")
     return path
 
@@ -203,6 +211,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--max-cost", type=Decimal, default=Decimal("5"))
     parser.add_argument("--out-dir", type=Path, default=RESULTS_DIR)
     args = parser.parse_args(argv)
+    cost_usd(args.model, 0, 0)  # refuses a model without a price before anything runs
     provider = make_provider(args.provider, args.model, fallbacks=False)
     judge(load_set(args.set_path), args.runs, provider, args.out_dir, args.max_cost)
 

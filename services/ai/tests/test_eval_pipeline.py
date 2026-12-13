@@ -4,6 +4,8 @@ import base64
 import csv
 import json
 import os
+import shutil
+import subprocess
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -14,9 +16,9 @@ from sqlalchemy import Engine, text
 from app.bundle import BBox, SlideContext
 from app.providers import ProviderError
 from eval import export, label, report
-from eval.common import EvalItem, EvalSet, load_set, read_log, sha256_bytes
+from eval.common import RESULTS_DIR, EvalItem, EvalSet, file_safe, git_info, load_set, read_log, sha256_bytes
 from eval.judge import JUDGE_JSON_SCHEMA, judge, judge_bundle
-from eval.run import run
+from eval.run import run, run_file
 from tests.fakes import FakeProvider, good_output, slide_png
 from tests.test_generation import hot_lecture
 
@@ -276,3 +278,32 @@ def test_export_freezes_organic_and_curated_hotspots(clean_db: Engine, tmp_path:
         export.main(
             ["--lectures", lecture, "--out", str(tmp_path / "b.jsonl"), "--database-url", database_url]
         )
+
+
+def test_file_names_survive_namespaced_model_ids(tmp_path: Path) -> None:
+    eval_set = make_set(tmp_path)
+    path = run_file(eval_set, "crop_only", "meta-llama/Llama-5-70B:free", tmp_path)
+    assert path.parent == tmp_path and path.name.endswith("_crop_only_meta-llama_Llama-5-70B_free.jsonl")
+    assert file_safe(GEMINI) == GEMINI
+
+
+def test_eval_output_files_dont_mark_the_tree_dirty() -> None:
+    before = git_info()["git_dirty"]
+    stray = RESULTS_DIR / "stray-test-file.jsonl"
+    RESULTS_DIR.mkdir(exist_ok=True)
+    try:
+        stray.write_text("{}\n", encoding="utf-8")
+        assert git_info()["git_dirty"] == before
+    finally:
+        stray.unlink()
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs Node to parse the sheet's script")
+def test_label_sheet_script_parses(tmp_path: Path) -> None:
+    eval_set = make_set(tmp_path)
+    paths = label.build(eval_set, runs_for(tmp_path, eval_set), tmp_path / "labels", seed=2)
+    sheet = paths["label_sheet.html"].read_text("utf-8")
+    script = tmp_path / "sheet.js"
+    script.write_text(sheet.split("<script>")[1].split("</script>")[0], encoding="utf-8")
+    result = subprocess.run(["node", "--check", str(script)], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr

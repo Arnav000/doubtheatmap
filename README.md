@@ -106,11 +106,15 @@ python -m eval.export --lectures <id> [<id> ...] [--curated curated.csv] --out e
 # 2. Run the five conditions in docs/eval_plan.md, for example:
 python -m eval.run --set eval/data/hotspots.jsonl --mode crop_only --provider gemini --model gemini-3.5-flash-lite
 
-# 3. Make the blinded sheet, open eval/data/label_sheet.html, label, and download labels.csv.
+# 3. Make the blinded sheet, then serve it and open http://localhost:8765/label_sheet.html.
+#    Labels autosave in the browser; download labels.csv at the end of every session
+#    ("Load labels.csv" restores them).
 python -m eval.label --set eval/data/hotspots.jsonl --runs eval/results/run_*.jsonl
+python -m http.server 8765 --bind 127.0.0.1 -d eval/data
 
-# 4. Grade with the LLM judge (a different model family where possible).
-python -m eval.judge --set eval/data/hotspots.jsonl --runs eval/results/run_*.jsonl --provider claude --model claude-opus-5-5
+# 4. Grade with the LLM judge: not one of the compared models, and another family where possible.
+#    About 200 outputs: raise --max-cost if the printed estimate is above $5.
+python -m eval.judge --set eval/data/hotspots.jsonl --runs eval/results/run_*.jsonl --provider claude --model <judge model>
 
 # 5. Copy labels.csv and labels_key.json into eval/results/, then:
 python -m eval.report --runs eval/results/run_*.jsonl --labels eval/results/labels.csv \

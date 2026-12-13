@@ -191,7 +191,9 @@ pre{{white-space:pre-wrap;background:#f6f6f4;padding:8px;border-radius:6px}}
 dt{{font-weight:600}} dd{{margin:0 0 6px 16px}}
 </style></head><body>
 <div id="bar"><b>Labelled <span id="count">0</span>/{len(cards)}</b>
-<button id="dl">Download labels.csv</button> <small>Saved in this browser as you go.</small></div>
+<button id="dl">Download labels.csv</button>
+<label>Load labels.csv <input type="file" id="load" accept=".csv"></label>
+<small>Saved in this browser as you go. Download at the end of every session.</small></div>
 <details open><summary>Rubric</summary><dl>{rubric}</dl>
 <p>Grade against the slide, not against what you'd have written.
 Leave failure_category empty when correct is yes.</p></details>
@@ -207,7 +209,7 @@ for (const card of document.querySelectorAll(".card")) {{
   card.querySelector(".crop").src = img.crop;
   card.querySelector(".text").textContent = img.heading + "\\n\\n" + img.text;
 }}
-for (const input of document.querySelectorAll("input")) {{
+for (const input of document.querySelectorAll(".card input")) {{
   const v = saved[input.name];
   if (input.type === "radio") input.checked = v === input.value; else if (v) input.value = v;
   input.addEventListener("input", () => {{
@@ -227,6 +229,32 @@ function progress() {{
   document.getElementById("count").textContent = n;
 }}
 progress();
+function parseCsv(text) {{
+  const rows = []; let row = [], cell = "", quoted = false;
+  for (let i = 0; i < text.length; i++) {{
+    const ch = text[i];
+    if (quoted) {{
+      if (ch === '"' && text[i + 1] === '"') {{ cell += '"'; i++; }}
+      else if (ch === '"') quoted = false; else cell += ch;
+    }} else if (ch === '"') quoted = true;
+    else if (ch === ",") {{ row.push(cell); cell = ""; }}
+    else if (ch === "\\n" || ch === "\\r") {{
+      if (ch === "\\r" && text[i + 1] === "\\n") i++;
+      row.push(cell); rows.push(row); row = []; cell = "";
+    }} else cell += ch;
+  }}
+  if (cell || row.length) {{ row.push(cell); rows.push(row); }}
+  return rows;
+}}
+document.getElementById("load").onchange = async (event) => {{
+  const [head, ...rows] = parseCsv(await event.target.files[0].text());
+  for (const r of rows) {{
+    const id = r[head.indexOf("item_id")];
+    for (const c of COLUMNS.slice(1)) {{ const v = r[head.indexOf(c)]; if (v) saved[id + ":" + c] = v; }}
+  }}
+  localStorage.setItem(STORE, JSON.stringify(saved));
+  location.reload();
+}};
 document.getElementById("dl").onclick = () => {{
   const q = s => /[",\\n]/.test(s) ? '"' + s.replaceAll('"', '""') + '"' : s;
   const rows = [COLUMNS.join(",")];

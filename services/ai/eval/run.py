@@ -25,7 +25,17 @@ from app.generation import generate_explanation
 from app.pricing import cost_usd
 from app.prompts import DEFAULT_PROMPT_VERSION, GENERATION_PARAMS, PROMPTS_DIR, load_prompt
 from app.providers import Provider, ProviderError, make_provider
-from eval.common import RESULTS_DIR, EvalSet, ResultLog, cli, git_info, load_set, now_iso, sha256_file
+from eval.common import (
+    RESULTS_DIR,
+    EvalSet,
+    ResultLog,
+    cli,
+    file_safe,
+    git_info,
+    load_set,
+    now_iso,
+    sha256_file,
+)
 
 # Rough per-item token use for the up-front estimate (two images, a short
 # prompt, a JSON answer with thinking). The real cost is recorded per item.
@@ -34,7 +44,7 @@ RETRIES = 4
 
 
 def run_file(eval_set: EvalSet, mode: str, model: str, out_dir: Path) -> Path:
-    return out_dir / f"run_{eval_set.sha256[:8]}_{mode}_{model}.jsonl"
+    return out_dir / f"run_{eval_set.sha256[:8]}_{mode}_{file_safe(model)}.jsonl"
 
 
 def call_with_retries[T](call: Callable[[], T], sleep: Callable[[float], None]) -> T:
