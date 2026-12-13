@@ -1,6 +1,6 @@
 // Shapes returned by the AI service's explanation routes (services/ai/app/api.py
 // and generation.py), passed through unchanged to the browser. Types only, so
-// client components can import them (plus a few constants shared with lib/review.ts). Teacher-only: none of this reaches students.
+// client components can import them (plus a few constants shared with lib/review.ts). Teacher-only: none of this reaches students (they get lib/study-types.ts).
 
 export const CONTEXT_MODES = ["crop_only", "crop_full", "crop_full_neighbours"] as const;
 export type ContextMode = (typeof CONTEXT_MODES)[number];
@@ -31,6 +31,17 @@ export interface QuizItemDraft {
   rationale: string;
 }
 
+/** The teacher's own check question for an approved explanation (Phase 6). */
+export interface TransferDraft {
+  id: string;
+  question: string;
+  options: string[];
+  answerIndex: number;
+  rationale: string;
+  /** Students who have answered it; once any have, it is locked. */
+  answers: number;
+}
+
 export interface ExplanationDraft {
   id: string;
   status: "draft" | "approved" | "rejected" | "failed";
@@ -48,7 +59,11 @@ export interface ExplanationDraft {
   model: string;
   /** Distance of the current text from the model's (0 to 1), if a teacher edited it. */
   editDistance: number | null;
+  /** The AI's two questions. */
   quiz: QuizItemDraft[];
+  transfer: TransferDraft | null;
+  /** Students who have opened it. */
+  views: number;
 }
 
 export interface ExplanationItem {

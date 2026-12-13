@@ -4,6 +4,8 @@ import { useEffect, useRef, useState, type MouseEvent } from "react";
 import type { Mark } from "@/lib/marks";
 import { MAX_REGION_MARKS } from "@/lib/mark-rules";
 import { LIVE_POLL_MS } from "@/lib/live";
+import { STUDY_NOTICE, type PublishedRegion } from "@/lib/study-types";
+import { ExplanationPanel } from "@/components/ExplanationPanel";
 
 interface Slide {
   id: string;
@@ -57,18 +59,46 @@ function useLiveSlide(code: string, initial: number | null, onChange: (slide: nu
   return live;
 }
 
+const REGIONS_POLL_MS = 30_000;
+
+/** The lecture's published explanations (where only), refreshed while the tab is visible. */
+function usePublishedRegions(code: string, initial: PublishedRegion[], enabled: boolean) {
+  const [regions, setRegions] = useState(initial);
+  useEffect(() => {
+    if (!enabled) return;
+    const refresh = async () => {
+      if (document.hidden) return;
+      try {
+        const res = await fetch(`/api/l/${code}/explanations`, { cache: "no-store" });
+        if (res.ok) setRegions(((await res.json()) as { regions: PublishedRegion[] }).regions);
+      } catch {
+        // Offline for a moment; the next refresh retries.
+      }
+    };
+    const id = setInterval(refresh, REGIONS_POLL_MS);
+    return () => clearInterval(id);
+  }, [code, enabled]);
+  return regions;
+}
+
 export function SlideViewer({
   code,
   lectureName,
   slides,
   initialMarks,
   initialLiveSlide,
+  initialRegions = [],
+  explainEnabled = false,
+  studyNotice = false,
 }: {
   code: string;
   lectureName: string;
   slides: Slide[];
   initialMarks: Mark[];
   initialLiveSlide: number | null;
+  initialRegions?: PublishedRegion[];
+  explainEnabled?: boolean;
+  studyNotice?: boolean;
 }) {
   const indexOf = (slideNumber: number | null) =>
     Math.max(0, slides.findIndex((s) => s.slideNumber === slideNumber));
@@ -76,6 +106,8 @@ export function SlideViewer({
   const [marks, setMarks] = useState<ViewMark[]>(() => initialMarks.map((m) => ({ ...m, state: "saved" })));
   const [error, setError] = useState("");
   const tempId = useRef(0);
+  const regions = usePublishedRegions(code, initialRegions, explainEnabled);
+  const [openRegion, setOpenRegion] = useState<string | null>(null);
 
   // While live, students follow the teacher. When live mode stops they stay
   // on the last slide shown and can browse freely again.
@@ -91,6 +123,8 @@ export function SlideViewer({
   const onSlide = marks.filter((m) => m.slideId === slide.id);
   const regionMarks = onSlide.filter((m) => !m.wholeSlide);
   const wholeMark = onSlide.find((m) => m.wholeSlide);
+  const slideRegions = regions.filter((r) => r.slideNumber === slide.slideNumber);
+  const panelRegion = slideRegions.find((r) => r.id === openRegion) ?? null;
 
   async function save(body: object) {
     const id = `pending-${tempId.current++}`;
@@ -155,7 +189,13 @@ export function SlideViewer({
       </p>
       <p className="mb-4 text-center text-sm text-ink-muted">
         {following ? "Following your teacher. " : ""}Tap where you&apos;re confused. Tap a dot to remove it.
+        {slideRegions.length > 0 && " Tap ? for help with a highlighted part."}
       </p>
+      {studyNotice && (
+        <p className="mb-4 w-full rounded-lg border border-line bg-ink/5 px-3 py-2 text-xs text-ink-muted">
+          {STUDY_NOTICE}
+        </p>
+      )}
 
       <div className="w-full overflow-hidden rounded-xl border border-line bg-surface">
         <div className="relative">
@@ -167,6 +207,29 @@ export function SlideViewer({
             draggable={false}
             className="block w-full cursor-crosshair select-none"
           />
+          {slideRegions.map((r) => (
+            // The same marker in every arm: which arm a student is in only shows once it is open.
+            <div
+              key={r.id}
+              className="pointer-events-none absolute rounded-md border-2 border-dashed border-accent/70"
+              style={{
+                left: `${r.bbox.x * 100}%`,
+                top: `${r.bbox.y * 100}%`,
+                width: `${r.bbox.w * 100}%`,
+                height: `${r.bbox.h * 100}%`,
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => setOpenRegion(r.id)}
+                aria-label="Help with this part of the slide"
+                aria-expanded={openRegion === r.id}
+                className="pointer-events-auto absolute -right-3 -top-3 flex h-7 w-7 items-center justify-center rounded-full bg-accent text-sm font-bold text-white shadow-md"
+              >
+                ?
+              </button>
+            </div>
+          ))}
           {regionMarks.map((m) => (
             <button
               key={m.id}
@@ -211,6 +274,10 @@ export function SlideViewer({
           {regionMarks.filter((m) => m.state === "saved").length} of {MAX_REGION_MARKS} spots marked
         </p>
       </div>
+
+      {panelRegion && (
+        <ExplanationPanel key={panelRegion.id} code={code} id={panelRegion.id} onClose={() => setOpenRegion(null)} />
+      )}
 
       <p role="alert" className="mt-3 min-h-5 text-center text-sm text-danger">
         {error}

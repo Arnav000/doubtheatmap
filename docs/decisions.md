@@ -239,3 +239,35 @@ The spec's "best mode × 3 models" would pick the mode from the ablation's resul
 
 **D-043: Curated hotspots carry no student counts.**
 A box drawn by hand wasn't marked by real students. So curated items don't invent counts: their prompt says "Students marked this region as confusing" instead of "4 of 10 students…". Each item records whether it's organic or curated, and the README will state the mix.
+
+## Phase 6: Student experience and pilot
+
+**D-044: The arm is a hash, computed on the server, and only in lectures run as a study.**
+- **Rule:** SHA-256 of `participantId:hotspotId`, both lowercase UUIDs. The last byte of the digest decides: even is treatment, odd is control. It lives in `apps/web/lib/pilot.ts` and `services/ai/eval/pilot.py`, and both test suites pin the same five vectors, so the analysis recomputes exactly the arm the app assigned. The client never sends or sees the rule.
+- **Randomisation is within each student, across regions:** a student gets explanations for some regions and only questions for others. That gives both arms the same students, which matters with a class-sized sample.
+- **Only when the teacher turns it on** (`Lecture.holdout`). Otherwise every student is in arm `open` and sees everything. The switch locks once any student has opened an explanation in the lecture, so arms can't change mid-study.
+- **The first open is logged with its arm,** and later answers, votes and "still confused" take the arm from that log. The analysis cross-checks every logged arm against the hash.
+
+**D-045: The transfer question is a quiz item of its own kind.**
+- It is a `QuizItem` with `source = teacher_transfer` at position 2 (a CHECK ties the two together), so attempts on it and on the AI's questions share one table.
+- The teacher's review edits (`lib/review.ts`) and the AI service's listing only touch `source = ai` items. The transfer question has its own route.
+- An explanation is **published** when it is approved and has its transfer question. Without one there is no primary outcome to measure, so it stays hidden.
+- It locks once any student has answered it.
+
+**D-046: What each arm is sent, and in what order.**
+- **Same marker for every arm:** the "?" on a region looks the same whatever the student's arm, which only shows after opening. Otherwise open rates could differ by arm (selection bias). Views are logged in every arm, and the report compares open and answer counts per arm.
+- **The server decides what to send.** Control gets no explanation text, no region summary and no likely confusion. Nobody gets an answer or rationale before they have answered. The list of published regions holds ids and boxes only.
+- **Transfer question first, enforced by the server.** The AI's questions are locked, with their text withheld, until the transfer question is answered. Their rationales restate the explanation, so letting control students read them first would leak the treatment into the primary outcome.
+- **One answer per question** (a unique key; the first answer counts). Helpful votes only from students who saw the explanation, and they can change them. "Still confused" from any arm.
+
+**D-047: A running study freezes what students saw.**
+In a holdout lecture, once a student has opened an explanation:
+- It can't be edited, because treatment students would have seen different text.
+- No other draft of the same region can be approved. A new hotspot snapshot would put each student in a new arm for that region, and add a second transfer question.
+- **Rejecting is always allowed.** The teacher can withdraw an explanation at any time. The analysis keeps withdrawn explanations, as randomised, and flags them.
+- "Same region" means the same slide and an intersection over union of at least 0.5. The same rule picks the latest of two approved snapshots of one region (the D-033 caveat), and students only see that one.
+
+**D-048: Pilot analysis by cluster bootstrap over students.**
+- **Primary:** transfer-question accuracy, treatment minus control, over all answered transfer questions. 95% percentile interval from 10,000 resamples of students (each student's answers move together), seed 0. Resamples that draw no student with an answer in one arm are skipped and counted.
+- **Secondary:** the same difference for the AI's questions. Descriptive rates with Wilson intervals for "helpful" (treatment only: control never saw an explanation) and "still confused" per arm. Open and answer counts per arm, and a per-region table.
+- The effect and its interval are reported whatever they show, including a null result. With 2–3 lectures the study is probably underpowered, and the report says so.

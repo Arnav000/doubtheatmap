@@ -215,7 +215,15 @@ LIST_SQL = text(
                           'id', q.id, 'position', q.position, 'question', q.question, 'options', q.options,
                           'answerIndex', q."answerIndex", 'rationale', q.rationale)
                         ORDER BY q.position)
-                        FROM "QuizItem" q WHERE q."explanationId" = e.id), '[]'::json) AS quiz
+                        FROM "QuizItem" q WHERE q."explanationId" = e.id AND q.source = 'ai'),
+                       '[]'::json) AS quiz,
+              (SELECT json_build_object(
+                        'id', q.id, 'question', q.question, 'options', q.options,
+                        'answerIndex', q."answerIndex", 'rationale', q.rationale,
+                        'answers', (SELECT count(*) FROM "QuizAttempt" a WHERE a."quizItemId" = q.id))
+                 FROM "QuizItem" q
+                 WHERE q."explanationId" = e.id AND q.source = 'teacher_transfer') AS transfer,
+              (SELECT count(*) FROM "ExplanationView" v WHERE v."explanationId" = e.id) AS views
        FROM "GenerationJob" j
        JOIN "Hotspot" h ON h.id = j."hotspotId"
        JOIN "Slide" s ON s.id = h."slideId"
@@ -253,6 +261,10 @@ def list_explanations(conn: Connection, lecture_id: str, limit: int = 200) -> li
                 # Distance of the current text from the model's, if a teacher edited it.
                 "editDistance": r["edit_distance"],
                 "quiz": r["quiz"],
+                # The teacher's transfer question (Phase 6), kept apart from the AI's two.
+                "transfer": r["transfer"],
+                # Students who have opened it (Phase 6).
+                "views": r["views"],
             }
         items.append(
             {

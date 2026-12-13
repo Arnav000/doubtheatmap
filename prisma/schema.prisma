@@ -58,11 +58,11 @@ enum QuizSource {
 }
 
 model Teacher {
-  id           String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  id           String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   name         String
-  email        String    @unique
+  email        String         @unique
   passwordHash String
-  createdAt    DateTime  @default(now()) @db.Timestamptz(3)
+  createdAt    DateTime       @default(now()) @db.Timestamptz(3)
   lectures     Lecture[]
   reviews      ReviewAction[]
 }
@@ -78,6 +78,10 @@ model Lecture {
   pageCount    Int
   // Phase 1 live mode: the slide the teacher is presenting (null = not live).
   currentSlide Int?
+  // Phase 6: run this lecture as a study. Each student sees each explanation
+  // (treatment) or only its quiz (control), by a hash of their ids (D-044).
+  // Locked once any student has opened an explanation.
+  holdout      Boolean       @default(false)
   // Text extraction queue state. The AI worker claims rows in `pending`
   // (or `running` with a stale lock) using FOR UPDATE SKIP LOCKED.
   textStatus   TextStatus    @default(pending)
@@ -93,13 +97,13 @@ model Lecture {
 }
 
 model Slide {
-  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  lectureId   String   @db.Uuid
-  lecture     Lecture  @relation(fields: [lectureId], references: [id], onDelete: Cascade)
+  id          String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  lectureId   String          @db.Uuid
+  lecture     Lecture         @relation(fields: [lectureId], references: [id], onDelete: Cascade)
   slideNumber Int
   imageUrl    String
   text        String?
-  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  createdAt   DateTime        @default(now()) @db.Timestamptz(3)
   marks       ConfusionMark[]
   hotspots    Hotspot[]
 
@@ -109,12 +113,16 @@ model Slide {
 // An anonymous student in one lecture. The id is issued by the server and
 // stored in a signed cookie; it is never chosen by the client.
 model Participant {
-  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  lectureId  String   @db.Uuid
-  lecture    Lecture  @relation(fields: [lectureId], references: [id], onDelete: Cascade)
-  createdAt  DateTime @default(now()) @db.Timestamptz(3)
-  lastSeenAt DateTime @default(now()) @db.Timestamptz(3)
-  marks      ConfusionMark[]
+  id            String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  lectureId     String            @db.Uuid
+  lecture       Lecture           @relation(fields: [lectureId], references: [id], onDelete: Cascade)
+  createdAt     DateTime          @default(now()) @db.Timestamptz(3)
+  lastSeenAt    DateTime          @default(now()) @db.Timestamptz(3)
+  marks         ConfusionMark[]
+  views         ExplanationView[]
+  quizAttempts  QuizAttempt[]
+  helpfulVotes  HelpfulVote[]
+  stillConfused StillConfused[]
 
   @@index([lectureId])
 }
@@ -145,9 +153,9 @@ model ConfusionMark {
 // record the inputs the detection used. A CHECK in the migration keeps the
 // bbox inside the slide.
 model Hotspot {
-  id             String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  slideId        String        @db.Uuid
-  slide          Slide         @relation(fields: [slideId], references: [id], onDelete: Cascade)
+  id             String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  slideId        String          @db.Uuid
+  slide          Slide           @relation(fields: [slideId], references: [id], onDelete: Cascade)
   x              Float
   y              Float
   w              Float
@@ -156,8 +164,8 @@ model Hotspot {
   uniqueStudents Int
   activeStudents Int
   gridSize       Int
-  source         HotspotSource @default(organic)
-  createdAt      DateTime      @default(now()) @db.Timestamptz(3)
+  source         HotspotSource   @default(organic)
+  createdAt      DateTime        @default(now()) @db.Timestamptz(3)
   jobs           GenerationJob[]
   explanations   Explanation[]
 
@@ -169,20 +177,20 @@ model Hotspot {
 // the exact inputs; the migration adds a partial unique index on it (failed
 // jobs excluded), so the same inputs are never generated twice.
 model GenerationJob {
-  id            String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  hotspotId     String        @db.Uuid
-  hotspot       Hotspot       @relation(fields: [hotspotId], references: [id], onDelete: Cascade)
+  id            String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  hotspotId     String       @db.Uuid
+  hotspot       Hotspot      @relation(fields: [hotspotId], references: [id], onDelete: Cascade)
   contextMode   ContextMode
   model         String
   promptVersion String
   cacheKey      String
-  status        JobStatus     @default(queued)
+  status        JobStatus    @default(queued)
   error         String?
-  attempts      Int           @default(0)
-  lockedAt      DateTime?     @db.Timestamptz(3)
-  createdAt     DateTime      @default(now()) @db.Timestamptz(3)
-  startedAt     DateTime?     @db.Timestamptz(3)
-  finishedAt    DateTime?     @db.Timestamptz(3)
+  attempts      Int          @default(0)
+  lockedAt      DateTime?    @db.Timestamptz(3)
+  createdAt     DateTime     @default(now()) @db.Timestamptz(3)
+  startedAt     DateTime?    @db.Timestamptz(3)
+  finishedAt    DateTime?    @db.Timestamptz(3)
   explanation   Explanation?
 
   @@index([status, createdAt])
@@ -192,29 +200,32 @@ model GenerationJob {
 // The model's output for one job. A failed row keeps the raw output and the
 // validation error. `model` is the model that actually answered.
 model Explanation {
-  id                    String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  hotspotId             String        @db.Uuid
-  hotspot               Hotspot       @relation(fields: [hotspotId], references: [id], onDelete: Cascade)
-  jobId                 String        @unique @db.Uuid
-  job                   GenerationJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  id                    String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  hotspotId             String            @db.Uuid
+  hotspot               Hotspot           @relation(fields: [hotspotId], references: [id], onDelete: Cascade)
+  jobId                 String            @unique @db.Uuid
+  job                   GenerationJob     @relation(fields: [jobId], references: [id], onDelete: Cascade)
   contextMode           ContextMode
   model                 String
   promptVersion         String
-  status                ContentStatus @default(draft)
+  status                ContentStatus     @default(draft)
   regionSummary         String?
   likelyConfusion       String?
   text                  String?
   confidence            Confidence?
-  needsTeacherAttention Boolean       @default(false)
+  needsTeacherAttention Boolean           @default(false)
   rawOutput             String
   error                 String?
   tokensIn              Int
   tokensOut             Int
-  costUsd               Decimal       @db.Decimal(10, 6)
+  costUsd               Decimal           @db.Decimal(10, 6)
   latencyMs             Int
-  createdAt             DateTime      @default(now()) @db.Timestamptz(3)
+  createdAt             DateTime          @default(now()) @db.Timestamptz(3)
   quizItems             QuizItem[]
   reviews               ReviewAction[]
+  views                 ExplanationView[]
+  helpfulVotes          HelpfulVote[]
+  stillConfused         StillConfused[]
 
   @@index([hotspotId])
 }
@@ -234,7 +245,8 @@ model QuizItem {
   source        QuizSource    @default(ai)
   createdAt     DateTime      @default(now()) @db.Timestamptz(3)
 
-  reviews       ReviewAction[]
+  reviews  ReviewAction[]
+  attempts QuizAttempt[]
 
   @@unique([explanationId, position])
 }
@@ -284,4 +296,76 @@ model RateLimitBucket {
 
   @@id([key, windowStart])
   @@index([windowStart])
+}
+
+// ---- Phase 6: what students do with approved explanations. All anonymous:
+// keyed by the server-issued participant id only.
+
+// treatment/control: the lecture runs as a study (Lecture.holdout).
+// open: it doesn't, and everyone sees the explanation.
+enum Arm {
+  treatment
+  control
+  open
+}
+
+// A student opened a published explanation's panel. Logged in every arm, so
+// open rates can be compared between arms. `arm` says what they were shown.
+model ExplanationView {
+  id            String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  participantId String      @db.Uuid
+  participant   Participant @relation(fields: [participantId], references: [id], onDelete: Cascade)
+  explanationId String      @db.Uuid
+  explanation   Explanation @relation(fields: [explanationId], references: [id], onDelete: Cascade)
+  arm           Arm
+  createdAt     DateTime    @default(now()) @db.Timestamptz(3)
+
+  @@unique([participantId, explanationId])
+  @@index([explanationId])
+}
+
+// A student's one answer to a quiz question (AI or the teacher's transfer
+// question). Only the first answer counts, so there is one row per pair.
+model QuizAttempt {
+  id            String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  participantId String      @db.Uuid
+  participant   Participant @relation(fields: [participantId], references: [id], onDelete: Cascade)
+  quizItemId    String      @db.Uuid
+  quizItem      QuizItem    @relation(fields: [quizItemId], references: [id], onDelete: Cascade)
+  chosenIndex   Int
+  correct       Boolean
+  arm           Arm
+  createdAt     DateTime    @default(now()) @db.Timestamptz(3)
+
+  @@unique([participantId, quizItemId])
+  @@index([quizItemId])
+}
+
+// Helpful or not, from students who saw the explanation. Can be changed.
+model HelpfulVote {
+  id            String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  participantId String      @db.Uuid
+  participant   Participant @relation(fields: [participantId], references: [id], onDelete: Cascade)
+  explanationId String      @db.Uuid
+  explanation   Explanation @relation(fields: [explanationId], references: [id], onDelete: Cascade)
+  helpful       Boolean
+  createdAt     DateTime    @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime    @default(now()) @updatedAt @db.Timestamptz(3)
+
+  @@unique([participantId, explanationId])
+  @@index([explanationId])
+}
+
+// "Still confused" after the explanation (or, in control, after the quiz).
+model StillConfused {
+  id            String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  participantId String      @db.Uuid
+  participant   Participant @relation(fields: [participantId], references: [id], onDelete: Cascade)
+  explanationId String      @db.Uuid
+  explanation   Explanation @relation(fields: [explanationId], references: [id], onDelete: Cascade)
+  arm           Arm
+  createdAt     DateTime    @default(now()) @db.Timestamptz(3)
+
+  @@unique([participantId, explanationId])
+  @@index([explanationId])
 }

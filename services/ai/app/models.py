@@ -85,6 +85,12 @@ class QuizSource(enum.StrEnum):
     teacher_transfer = "teacher_transfer"
 
 
+class Arm(enum.StrEnum):
+    treatment = "treatment"
+    control = "control"
+    open = "open"
+
+
 class ReviewActionType(enum.StrEnum):
     approve = "approve"
     edit_approve = "edit_approve"
@@ -129,6 +135,7 @@ class Lecture(Base):
     pdfPublicId: Mapped[str] = mapped_column(Text, unique=True)
     pageCount: Mapped[int] = mapped_column(Integer)
     currentSlide: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    holdout: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
     textStatus: Mapped[TextStatus] = mapped_column(text_status_enum, server_default=text("'pending'"))
     textAttempts: Mapped[int] = mapped_column(Integer, server_default=text("0"))
     textLockedAt: Mapped[datetime | None] = _ts(nullable=True, default=False)
@@ -279,6 +286,49 @@ class ReviewAction(Base):
     beforeText: Mapped[str | None] = mapped_column(Text, nullable=True)
     afterText: Mapped[str | None] = mapped_column(Text, nullable=True)
     editDistance: Mapped[float | None] = mapped_column(Double, nullable=True)
+    createdAt: Mapped[datetime] = _ts()
+
+
+class ExplanationView(Base):
+    __tablename__ = "ExplanationView"
+
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, server_default=UUID_DEFAULT)
+    participantId: Mapped[str] = _uuid_fk("Participant.id")
+    explanationId: Mapped[str] = _uuid_fk("Explanation.id")
+    arm: Mapped[Arm] = mapped_column(_pg_enum(Arm, "Arm"))
+    createdAt: Mapped[datetime] = _ts()
+
+
+class QuizAttempt(Base):
+    __tablename__ = "QuizAttempt"
+
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, server_default=UUID_DEFAULT)
+    participantId: Mapped[str] = _uuid_fk("Participant.id")
+    quizItemId: Mapped[str] = _uuid_fk("QuizItem.id")
+    chosenIndex: Mapped[int] = mapped_column(Integer)
+    correct: Mapped[bool] = mapped_column(Boolean)
+    arm: Mapped[Arm] = mapped_column(_pg_enum(Arm, "Arm"))
+    createdAt: Mapped[datetime] = _ts()
+
+
+class HelpfulVote(Base):
+    __tablename__ = "HelpfulVote"
+
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, server_default=UUID_DEFAULT)
+    participantId: Mapped[str] = _uuid_fk("Participant.id")
+    explanationId: Mapped[str] = _uuid_fk("Explanation.id")
+    helpful: Mapped[bool] = mapped_column(Boolean)
+    createdAt: Mapped[datetime] = _ts()
+    updatedAt: Mapped[datetime] = _ts()
+
+
+class StillConfused(Base):
+    __tablename__ = "StillConfused"
+
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, server_default=UUID_DEFAULT)
+    participantId: Mapped[str] = _uuid_fk("Participant.id")
+    explanationId: Mapped[str] = _uuid_fk("Explanation.id")
+    arm: Mapped[Arm] = mapped_column(_pg_enum(Arm, "Arm"))
     createdAt: Mapped[datetime] = _ts()
 
 

@@ -283,6 +283,41 @@ def test_explanations_api(clean_db: Engine) -> None:
     assert item["explanation"]["status"] == "draft"
     assert [q["position"] for q in item["explanation"]["quiz"]] == [0, 1]
     assert len(item["explanation"]["quiz"][0]["options"]) == 4
+    assert (item["explanation"]["transfer"], item["explanation"]["views"]) == (None, 0)
+
+    # Phase 6: the teacher's transfer question is listed apart from the AI's two, with its answer count.
+    explanation_id = item["explanation"]["id"]
+    with clean_db.begin() as conn:
+        conn.execute(
+            text(
+                """INSERT INTO "QuizItem" ("explanationId", position, question, options, "answerIndex",
+                     rationale, source, status)
+                   VALUES (:e, 2, 'Transfer?', '["a","b","c","d"]', 1, 'Why.',
+                           'teacher_transfer', 'approved')"""
+            ),
+            {"e": explanation_id},
+        )
+        participant = conn.execute(
+            text('INSERT INTO "Participant" ("lectureId") VALUES (:l) RETURNING id'), {"l": lecture}
+        ).scalar_one()
+        conn.execute(
+            text(
+                """INSERT INTO "ExplanationView" ("participantId", "explanationId", arm)
+                   VALUES (:p, :e, 'treatment')"""
+            ),
+            {"p": participant, "e": explanation_id},
+        )
+        conn.execute(
+            text(
+                """INSERT INTO "QuizAttempt" ("participantId", "quizItemId", "chosenIndex", correct, arm)
+                   SELECT :p, id, 1, true, 'treatment' FROM "QuizItem" WHERE source = 'teacher_transfer'"""
+            ),
+            {"p": participant},
+        )
+    explanation = client.get(url, headers=headers(teacher)).json()["items"][0]["explanation"]
+    assert [q["position"] for q in explanation["quiz"]] == [0, 1]
+    assert explanation["transfer"]["question"] == "Transfer?"
+    assert (explanation["transfer"]["answers"], explanation["views"]) == (1, 1)
 
     other_teacher, _ = hot_lecture(clean_db, code="OTH234", email="o@example.com")
     assert client.get(url, headers=headers(other_teacher)).status_code == 404

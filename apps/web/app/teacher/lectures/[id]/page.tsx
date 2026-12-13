@@ -11,6 +11,8 @@ import { RefreshWhile } from "@/components/RefreshWhile";
 import { JoinQr } from "@/components/JoinQr";
 import { LiveHeatmap } from "@/components/LiveHeatmap";
 import { ExplanationDrafts } from "@/components/ExplanationDrafts";
+import { StudySwitch } from "@/components/StudySwitch";
+import { lectureHasViews } from "@/lib/study";
 
 /** This site's origin as the browser reached it, for the join QR code. */
 async function requestOrigin(): Promise<string> {
@@ -34,6 +36,7 @@ async function LectureDetail({ params }: { params: Promise<{ id: string }> }) {
       joinCode: true,
       textStatus: true,
       textError: true,
+      holdout: true,
       slides: {
         orderBy: { slideNumber: "asc" },
         select: { id: true, slideNumber: true, imageUrl: true, text: true },
@@ -78,7 +81,12 @@ async function LectureDetail({ params }: { params: Promise<{ id: string }> }) {
         />
       )}
 
-      {lecture.slides.length > 0 && env.aiExplainEnabled() && <ExplanationDrafts lectureId={id} />}
+      {lecture.slides.length > 0 && env.aiExplainEnabled() && (
+        <>
+          <StudySwitch lectureId={id} initialHoldout={lecture.holdout} locked={await lectureHasViews(db, id)} />
+          <ExplanationDrafts lectureId={id} />
+        </>
+      )}
 
       <h2 className="mb-3 text-xs font-medium uppercase tracking-[0.15em] text-ink-muted">Slides and their text</h2>
 

@@ -8,3 +8,11 @@ export function markLimits(participantId: string, lectureId: string): Limit[] {
     { key: `mark:lecture:${lectureId}`, max: 6000, windowSeconds: 600 },
   ];
 }
+
+/** Explanation panel actions (open, answer, vote): per student and per lecture. */
+export function studyLimits(participantId: string, lectureId: string): Limit[] {
+  return [
+    { key: `study:participant:${participantId}`, max: 300, windowSeconds: 600 },
+    { key: `study:lecture:${lectureId}`, max: 12000, windowSeconds: 600 },
+  ];
+}

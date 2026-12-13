@@ -7,20 +7,26 @@ import { z } from "zod";
 import { Prisma, type PrismaClient } from "@/lib/generated/prisma/client";
 import { normalisedEditDistance } from "@/lib/edit-distance";
 import { MAX_EXPLANATION_WORDS, REJECT_REASONS, wordCount } from "@/lib/explanations";
+import { sameRegion } from "@/lib/pilot";
 
 
 const nonEmpty = (what: string) => z.string().trim().min(1, `${what} can't be empty.`);
 const normalise = (option: string) => option.split(/\s+/).filter(Boolean).join(" ").toLowerCase();
 
-const QuizEdit = z
-  .object({
-    id: z.uuid(),
-    question: nonEmpty("A question"),
-    options: z.array(nonEmpty("An option")).length(4, "Each question needs exactly 4 options."),
-    answerIndex: z.number().int().min(0).max(3),
-    rationale: nonEmpty("A rationale"),
-  })
-  .refine((q) => new Set(q.options.map(normalise)).size === 4, "A question's options must all be different.");
+const quizShape = {
+  question: nonEmpty("A question"),
+  options: z.array(nonEmpty("An option")).length(4, "Each question needs exactly 4 options."),
+  answerIndex: z.number().int().min(0).max(3),
+  rationale: nonEmpty("A rationale"),
+};
+const distinctOptions = [
+  (q: { options: string[] }) => new Set(q.options.map(normalise)).size === 4,
+  "A question's options must all be different.",
+] as const;
+
+/** One multiple-choice question; also the teacher's transfer question (lib/study.ts). */
+export const QuizFields = z.object(quizShape).refine(...distinctOptions);
+const QuizEdit = z.object({ id: z.uuid(), ...quizShape }).refine(...distinctOptions);
 export type QuizEdit = z.infer<typeof QuizEdit>;
 
 export const ReviewInput = z.discriminatedUnion("action", [
@@ -71,8 +77,9 @@ export async function reviewExplanation(
 ): Promise<ReviewResult> {
   try {
     return await db.$transaction(async (tx) => {
-      const [row] = await tx.$queryRaw<{ status: string; text: string | null }[]>`
-        SELECT e.status::text AS status, e.text
+      const [row] = await tx.$queryRaw<(StudyRow & { status: string; text: string | null; holdout: boolean })[]>`
+        SELECT e.status::text AS status, e.text, l.holdout, h."slideId", h.x, h.y, h.w, h.h,
+          EXISTS (SELECT 1 FROM "ExplanationView" v WHERE v."explanationId" = e.id) AS viewed
         FROM "Explanation" e
         JOIN "Hotspot" h ON h.id = e."hotspotId"
         JOIN "Slide" s ON s.id = h."slideId"
@@ -83,6 +90,8 @@ export async function reviewExplanation(
       if (!FROM[input.action].includes(row.status)) {
         return { ok: false, status: 409, error: conflictMessage(input.action, row.status) } as const;
       }
+      const frozen = row.holdout && (await studyFreeze(tx, explanationId, row, input.action));
+      if (frozen) return { ok: false, status: 409, error: frozen } as const;
 
       const status = input.action === "reject" ? "rejected" : "approved";
       if (input.action === "edit_approve") {
@@ -131,8 +140,9 @@ async function applyEdit(
   currentText: string,
   input: Extract<ReviewInput, { action: "edit_approve" }>,
 ) {
+  // The AI's two questions only; the teacher's transfer question is edited in lib/study.ts.
   const items = await tx.quizItem.findMany({
-    where: { explanationId },
+    where: { explanationId, source: "ai" },
     select: { id: true, question: true, options: true, answerIndex: true, rationale: true },
   });
   const byId = new Map(items.map((q) => [q.id, q]));
@@ -189,6 +199,37 @@ async function applyEdit(
       },
     });
   }
+}
+
+type StudyRow = { slideId: string; x: number; y: number; w: number; h: number; viewed: boolean };
+
+/**
+ * In a holdout lecture, what students saw must not change under them (D-047):
+ * an explanation students have opened can't be edited, and no other draft of
+ * the same region can be approved once one of its explanations was opened,
+ * since a new snapshot would put students in a new arm. Rejecting stays
+ * allowed: the teacher can always withdraw an explanation.
+ */
+async function studyFreeze(
+  tx: Tx,
+  explanationId: string,
+  row: StudyRow,
+  action: ReviewInput["action"],
+): Promise<string | null> {
+  if (action === "reject") return null;
+  if (action === "edit_approve" && row.viewed) {
+    return "Students in the study have opened this explanation, so it can't be edited. Reject it to withdraw it.";
+  }
+  const others = await tx.$queryRaw<{ x: number; y: number; w: number; h: number }[]>`
+    SELECT h.x, h.y, h.w, h.h
+    FROM "Explanation" e
+    JOIN "Hotspot" h ON h.id = e."hotspotId"
+    WHERE h."slideId" = ${row.slideId}::uuid AND e.id <> ${explanationId}::uuid
+      AND EXISTS (SELECT 1 FROM "ExplanationView" v WHERE v."explanationId" = e.id)`;
+  if (others.some((o) => sameRegion(o, row))) {
+    return "Students in the study have already opened another explanation of this region, so a new one can't be approved.";
+  }
+  return null;
 }
 
 /** Thrown inside the transaction (so it rolls back) for input that only the database can check. */

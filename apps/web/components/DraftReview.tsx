@@ -9,6 +9,7 @@ import {
   type ExplanationItem,
   type QuizItemDraft,
   type RejectReason,
+  type TransferDraft,
 } from "@/lib/explanations";
 
 export function usd(value: string): string {
@@ -51,12 +52,12 @@ export function DraftReview({
   const [message, setMessage] = useState("");
   const [mode, setMode] = useState<"view" | "edit" | "reject">("view");
 
-  async function send(url: string, body?: unknown): Promise<boolean> {
+  async function send(url: string, body?: unknown, method = "POST"): Promise<boolean> {
     setBusy(true);
     setMessage("");
     try {
       const res = await fetch(url, {
-        method: "POST",
+        method,
         headers: { "Content-Type": "application/json" },
         body: body === undefined ? undefined : JSON.stringify(body),
       });
@@ -78,6 +79,8 @@ export function DraftReview({
 
   const review = (body: unknown) => send(`/api/teacher/explanations/${e!.id}/review`, body);
   const regenerate = () => send(`/api/teacher/jobs/${job.id}/regenerate`);
+  const saveTransfer = (body: Omit<TransferDraft, "id" | "answers">) =>
+    send(`/api/teacher/explanations/${e!.id}/transfer`, body, "PUT");
   const heading = `Slide ${hotspot.slideNumber} · ${hotspot.uniqueStudents} of ${hotspot.activeStudents} students`;
   const finished = job.status === "done" || job.status === "failed";
   const reviewable = e && e.status !== "failed";
@@ -92,7 +95,7 @@ export function DraftReview({
             {reviewable && (
               <span className="flex flex-wrap gap-1.5 text-[11px] font-medium">
                 <span className={`rounded-full px-2 py-0.5 ${STATUS_BADGE[e.status][1]}`}>
-                  {STATUS_BADGE[e.status][0]} · not shown to students
+                  {STATUS_BADGE[e.status][0]} · {audience(e.status, e.transfer, e.views)}
                 </span>
                 {e.editDistance !== null && (
                   <span className="rounded-full bg-ink/5 px-2 py-0.5 text-ink-muted">
@@ -135,6 +138,10 @@ export function DraftReview({
             />
           ) : (
             reviewable && <DraftContent item={item} />
+          )}
+
+          {reviewable && e.status === "approved" && mode !== "edit" && (
+            <TransferQuestion transfer={e.transfer} busy={busy} onSave={saveTransfer} />
           )}
 
           {finished && mode !== "edit" && (
@@ -196,6 +203,13 @@ export function DraftReview({
       </div>
     </div>
   );
+}
+
+/** Who sees this attempt: students only once it is approved and has its transfer question. */
+function audience(status: string, transfer: TransferDraft | null, views: number): string {
+  if (status !== "approved") return "not shown to students";
+  if (!transfer) return "add a check question to show it to students";
+  return `shown to students · opened by ${views}`;
 }
 
 const time = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -295,7 +309,6 @@ function EditForm({
   const tooLong = words > MAX_EXPLANATION_WORDS;
   const update = (id: string, change: Partial<QuizItemDraft>) =>
     setQuiz((qs) => qs.map((q) => (q.id === id ? { ...q, ...change } : q)));
-  const input = "w-full rounded-md border border-line bg-surface px-2 py-1 text-sm text-ink";
 
   return (
     <form
@@ -310,39 +323,19 @@ function EditForm({
     >
       <label className="block text-xs font-medium text-ink">
         Explanation
-        <textarea value={text} onChange={(ev) => setText(ev.target.value)} rows={5} className={`mt-1 ${input}`} />
+        <textarea value={text} onChange={(ev) => setText(ev.target.value)} rows={5} className={`mt-1 ${INPUT}`} />
         <span className={`mt-0.5 block font-normal ${tooLong ? "text-danger" : "text-ink-faint"}`}>
           {words} / {MAX_EXPLANATION_WORDS} words
         </span>
       </label>
       {quiz.map((q) => (
-        <fieldset key={q.id} className="space-y-1.5 rounded-md border border-line p-3">
-          <legend className="px-1 text-xs font-medium text-ink">Question {q.position + 1}</legend>
-          <input aria-label="Question" value={q.question} onChange={(ev) => update(q.id, { question: ev.target.value })} className={input} />
-          {q.options.map((option, i) => (
-            <div key={i} className="flex items-center gap-2">
-              <input
-                type="radio"
-                name={`answer-${q.id}`}
-                aria-label={`Option ${i + 1} is correct`}
-                checked={q.answerIndex === i}
-                onChange={() => update(q.id, { answerIndex: i })}
-              />
-              <input
-                aria-label={`Option ${i + 1}`}
-                value={option}
-                onChange={(ev) => update(q.id, { options: q.options.map((o, j) => (j === i ? ev.target.value : o)) })}
-                className={input}
-              />
-            </div>
-          ))}
-          <input
-            aria-label="Why the answer is right"
-            value={q.rationale}
-            onChange={(ev) => update(q.id, { rationale: ev.target.value })}
-            className={input}
-          />
-        </fieldset>
+        <QuestionFields
+          key={q.id}
+          legend={`Question ${q.position + 1}`}
+          name={`answer-${q.id}`}
+          value={q}
+          onChange={(change) => update(q.id, change)}
+        />
       ))}
       <p className="text-xs text-ink-faint">The radio button marks the correct option.</p>
       <div className="flex gap-2">
@@ -358,6 +351,143 @@ function EditForm({
         </button>
       </div>
     </form>
+  );
+}
+
+const INPUT = "w-full rounded-md border border-line bg-surface px-2 py-1 text-sm text-ink";
+
+type Question = Pick<QuizItemDraft, "question" | "options" | "answerIndex" | "rationale">;
+
+/** One multiple-choice question's inputs; the radio button marks the correct option. */
+function QuestionFields({
+  legend,
+  name,
+  value: q,
+  onChange,
+}: {
+  legend: string;
+  name: string;
+  value: Question;
+  onChange: (change: Partial<Question>) => void;
+}) {
+  return (
+    <fieldset className="space-y-1.5 rounded-md border border-line p-3">
+      <legend className="px-1 text-xs font-medium text-ink">{legend}</legend>
+      <input aria-label="Question" value={q.question} onChange={(ev) => onChange({ question: ev.target.value })} className={INPUT} />
+      {q.options.map((option, i) => (
+        <div key={i} className="flex items-center gap-2">
+          <input
+            type="radio"
+            name={name}
+            aria-label={`Option ${i + 1} is correct`}
+            checked={q.answerIndex === i}
+            onChange={() => onChange({ answerIndex: i })}
+          />
+          <input
+            aria-label={`Option ${i + 1}`}
+            value={option}
+            onChange={(ev) => onChange({ options: q.options.map((o, j) => (j === i ? ev.target.value : o)) })}
+            className={INPUT}
+          />
+        </div>
+      ))}
+      <input
+        aria-label="Why the answer is right"
+        value={q.rationale}
+        onChange={(ev) => onChange({ rationale: ev.target.value })}
+        className={INPUT}
+      />
+    </fieldset>
+  );
+}
+
+const EMPTY_QUESTION: Question = { question: "", options: ["", "", "", ""], answerIndex: 0, rationale: "" };
+
+/**
+ * The teacher's own check question for an approved explanation (the pilot's
+ * primary outcome). Students see the explanation only once it exists, and it
+ * locks once a student has answered it.
+ */
+function TransferQuestion({
+  transfer,
+  busy,
+  onSave,
+}: {
+  transfer: TransferDraft | null;
+  busy: boolean;
+  onSave: (q: Question) => Promise<boolean>;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState<Question>(transfer ?? EMPTY_QUESTION);
+  const locked = (transfer?.answers ?? 0) > 0;
+
+  if (editing) {
+    return (
+      <form
+        className="mt-4 space-y-2"
+        onSubmit={async (ev) => {
+          ev.preventDefault();
+          if (await onSave(draft)) setEditing(false);
+        }}
+      >
+        <QuestionFields
+          legend="Your check question"
+          name="answer-transfer"
+          value={draft}
+          onChange={(change) => setDraft((d) => ({ ...d, ...change }))}
+        />
+        <p className="text-xs text-ink-faint">
+          Ask about the same idea in a new way, not a copy of the AI&rsquo;s questions. Every student answers it first.
+        </p>
+        <div className="flex gap-2">
+          <button
+            type="submit"
+            disabled={busy}
+            className="rounded-full bg-accent px-3 py-1 text-xs font-medium text-white hover:bg-accent-dark disabled:opacity-50"
+          >
+            Save question
+          </button>
+          <button
+            type="button"
+            onClick={() => setEditing(false)}
+            className="rounded-full border border-line px-3 py-1 text-xs text-ink-muted"
+          >
+            Cancel
+          </button>
+        </div>
+      </form>
+    );
+  }
+
+  return (
+    <div className="mt-4 rounded-md border border-dashed border-line p-3 text-sm">
+      <p className="text-xs font-medium uppercase tracking-[0.1em] text-ink-muted">Your check question</p>
+      {transfer ? (
+        <>
+          <p className="mt-1 font-medium text-ink">{transfer.question}</p>
+          <p className="mt-0.5 text-xs text-ink-faint">
+            Answer: {transfer.options[transfer.answerIndex]} · answered by {transfer.answers}
+            {locked ? " · locked now that students have answered" : ""}
+          </p>
+        </>
+      ) : (
+        <p className="mt-1 text-xs text-ink-muted">
+          Write one question of your own to show this to students. It measures whether the explanation helped.
+        </p>
+      )}
+      {!locked && (
+        <button
+          disabled={busy}
+          onClick={() => {
+            setDraft(transfer ?? EMPTY_QUESTION);
+            setEditing(true);
+          }}
+          className="mt-2 rounded-full border border-accent px-3 py-1 text-xs font-medium text-accent hover:bg-accent/10 disabled:opacity-50"
+        >
+          {transfer ? "Edit question" : "Add question"}
+        </button>
+      )}
+    </div>
   );
 }
 

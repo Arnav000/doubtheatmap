@@ -13,8 +13,8 @@ import {
 const POLL_MS = 3000;
 
 /**
- * Teacher review of AI explanation drafts, one panel per hotspot. Nothing here
- * is shown to students (that's Phase 6). Polls while a job is queued or running,
+ * Teacher review of AI explanation drafts, one panel per hotspot. Students only
+ * see what is approved and has a check question (lib/study.ts). Polls while a job is queued or running,
  * and refreshes when the heatmap asks for more drafts.
  */
 export function ExplanationDrafts({ lectureId }: { lectureId: string }) {
@@ -67,7 +67,7 @@ export function ExplanationDrafts({ lectureId }: { lectureId: string }) {
         <div>
           <h2 className="text-base font-semibold text-ink">Explanation drafts</h2>
           <p className="mt-0.5 text-xs text-ink-muted">
-            Only you can see these. Approved explanations reach students in a later version.
+            Only you can see drafts. Students see an explanation once you approve it and add your check question.
           </p>
         </div>
         {data && (
