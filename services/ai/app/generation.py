@@ -515,6 +515,7 @@ def _finish_job(conn: Connection, job_id: str, status: str, error: str | None) -
 
 
 def _fail(engine: Engine, job: ClaimedJob, message: str) -> None:
+    log.warning("generation failed", extra={"job_id": job.id, "hotspot_id": job.hotspot_id, "error": message})
     with engine.begin() as conn:
         _finish_job(conn, job.id, "failed", message)
 
@@ -526,6 +527,10 @@ def _requeue(engine: Engine, job: ClaimedJob, message: str) -> None:
     """Back in the queue after 15 s, 30 s, 60 s... so a rate limit isn't
     retried straight into the same limit."""
     delay = RETRY_BASE_SECONDS * 2 ** (job.attempts - 1)
+    log.warning(
+        "generation requeued",
+        extra={"job_id": job.id, "hotspot_id": job.hotspot_id, "error": message, "delay_s": delay},
+    )
     with engine.begin() as conn:
         conn.execute(
             text(
@@ -665,6 +670,20 @@ def _save_explanation(
                 },
             )
         _finish_job(conn, job.id, "done" if parsed else "failed", error)
+    log.info(
+        "generated" if parsed else "generation invalid",
+        extra={
+            "job_id": job.id,
+            "hotspot_id": job.hotspot_id,
+            "explanation_id": str(explanation_id),
+            "model": values["model"],
+            "tokens_in": usage.tokens_in,
+            "tokens_out": usage.tokens_out,
+            "cost_usd": str(usage.cost),
+            "latency_ms": usage.latency_ms,
+            "error": error,
+        },
+    )
 
 
 def process_one(engine: Engine, cfg: GenerationConfig) -> bool:
@@ -678,7 +697,10 @@ def process_one(engine: Engine, cfg: GenerationConfig) -> bool:
     job = claim_next(engine, cfg.stale_lock_seconds, cfg.max_attempts)
     if job is None:
         return False
-    log.info("generating", extra={"job_id": job.id, "attempt": job.attempts, "model": job.model})
+    log.info(
+        "generating",
+        extra={"job_id": job.id, "hotspot_id": job.hotspot_id, "attempt": job.attempts, "model": job.model},
+    )
     try:
         _run(engine, cfg, job)
     except Exception:

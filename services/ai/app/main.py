@@ -1,9 +1,11 @@
 import logging
 import threading
+import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, Response
+from starlette.middleware.base import RequestResponseEndpoint
 
 from app.api import router
 from app.bundle import fetch_image
@@ -12,12 +14,15 @@ from app.config import load_settings
 from app.db import make_engine
 from app.generation import GenerationConfig
 from app.generation import run_forever as run_generation
+from app.logs import clean_request_id, request_id
+from app.logs import setup as setup_logging
 from app.pricing import check_priced
 from app.prompts import DEFAULT_PROMPT_VERSION, load_prompt
 from app.providers import make_provider
 from app.worker import run_forever
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+setup_logging()
+log = logging.getLogger(__name__)
 
 
 @asynccontextmanager
@@ -56,7 +61,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             )
         except Exception:
             # Generation stays off (the API answers 503), but hotspots keep working.
-            logging.getLogger(__name__).exception("AI generation is misconfigured and turned off")
+            log.exception("AI generation is misconfigured and turned off")
     if cfg is not None:
         app.state.generation = cfg
         generator = threading.Thread(
@@ -78,6 +83,29 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 # server, with X-Internal-Secret (see app/api.py).
 app = FastAPI(title="DoubtHeatmap AI service", lifespan=lifespan)
 app.include_router(router)
+
+
+@app.middleware("http")
+async def with_request_id(request: Request, call_next: RequestResponseEndpoint) -> Response:
+    """Takes X-Request-Id from Next.js (or makes one), logs under it and echoes it back."""
+    rid = clean_request_id(request.headers.get("x-request-id"))
+    token = request_id.set(rid)
+    start = time.perf_counter()
+    try:
+        response = await call_next(request)
+        log.info(
+            "request",
+            extra={
+                "method": request.method,
+                "path": request.url.path,
+                "status": response.status_code,
+                "ms": round((time.perf_counter() - start) * 1000),
+            },
+        )
+    finally:
+        request_id.reset(token)
+    response.headers["X-Request-Id"] = rid
+    return response
 
 
 @app.get("/health")

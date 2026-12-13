@@ -1,5 +1,6 @@
 import "server-only";
 import { env } from "@/lib/env";
+import { log } from "@/lib/log";
 
 const DEFAULT_TIMEOUT_MS = 10_000;
 
@@ -11,6 +12,9 @@ const DEFAULT_TIMEOUT_MS = 10_000;
  * FastAPI errors look like `{"detail": ...}`; they're reshaped to this app's
  * `{"error": "..."}`. If the service is missing or down the result is a 503 or
  * 502, and the rest of the page keeps working.
+ *
+ * Each call gets a request id, sent as X-Request-Id: the service logs under it
+ * (and the job ids it queued), and so does this side, so one id traces a call.
  */
 export async function callAiService(
   path: string,
@@ -22,22 +26,41 @@ export async function callAiService(
     return Response.json({ error: "The AI service isn't configured." }, { status: 503 });
   }
 
+  const requestId = crypto.randomUUID();
+  const method = init.method ?? "GET";
+  const route = path.split("?")[0];
+  const start = Date.now();
   let res: Response;
   try {
     res = await fetch(`${service.url}${path}`, {
-      method: init.method ?? "GET",
+      method,
       headers: {
         "X-Internal-Secret": service.secret,
         "X-Teacher-Id": teacherId,
+        "X-Request-Id": requestId,
         ...(init.body === undefined ? {} : { "Content-Type": "application/json" }),
       },
       body: init.body === undefined ? undefined : JSON.stringify(init.body),
       cache: "no-store",
       signal: AbortSignal.timeout(init.timeoutMs ?? DEFAULT_TIMEOUT_MS),
     });
-  } catch {
+  } catch (e) {
+    log("error", "ai service unreachable", {
+      request_id: requestId,
+      method,
+      path: route,
+      ms: Date.now() - start,
+      error: e instanceof Error ? e.name : "unknown",
+    });
     return Response.json({ error: "The AI service isn't responding. Try again shortly." }, { status: 502 });
   }
+  log(res.status >= 500 ? "error" : "info", "ai service call", {
+    request_id: requestId,
+    method,
+    path: route,
+    status: res.status,
+    ms: Date.now() - start,
+  });
 
   const payload: unknown = await res.json().catch(() => null);
   if (res.ok) {
@@ -45,7 +68,7 @@ export async function callAiService(
   }
   if (res.status === 401) {
     // Our own secret was refused: a deployment misconfiguration, not the teacher's fault.
-    console.error("AI service rejected INTERNAL_SECRET");
+    log("error", "AI service rejected INTERNAL_SECRET", { request_id: requestId });
     return Response.json({ error: "The AI service isn't configured correctly." }, { status: 502 });
   }
   const detail = (payload as { detail?: unknown } | null)?.detail;

@@ -32,6 +32,24 @@ describe("callAiService", () => {
     expect(init.headers).toMatchObject({ "X-Internal-Secret": SECRET, "X-Teacher-Id": TEACHER });
   });
 
+  it("sends a fresh request id and logs the call under it, as one JSON line", async () => {
+    const out = vi.spyOn(console, "log").mockImplementation(() => {});
+    const fetch = stubFetch(async () => Response.json({}));
+    await callAiService("/internal/lectures/x/hotspots?grid=12", TEACHER);
+    await callAiService("/internal/lectures/x/hotspots?grid=12", TEACHER);
+    const ids = fetch.mock.calls.map(([, init]) => (init.headers as Record<string, string>)["X-Request-Id"]);
+    expect(ids[0]).toMatch(/^[0-9a-f-]{36}$/);
+    expect(ids[1]).not.toBe(ids[0]);
+    const line = JSON.parse(out.mock.calls[0][0] as string);
+    expect(line).toMatchObject({
+      level: "info",
+      msg: "ai service call",
+      request_id: ids[0],
+      path: "/internal/lectures/x/hotspots",
+      status: 200,
+    });
+  });
+
   it("sends a JSON body on POST", async () => {
     const fetch = stubFetch(async () => Response.json([], { status: 201 }));
     const res = await callAiService("/p", TEACHER, { method: "POST", body: { slideNumber: 1 } });

@@ -273,3 +273,11 @@ In a holdout lecture, once a student has opened an explanation:
 - **Secondary:** the same difference for the AI's questions. Descriptive rates with Wilson intervals for "helpful" (treatment only: control never saw an explanation) and "still confused" per arm. Open and answer counts per arm, and a per-region table.
 - **Several lectures are pooled** into one estimate (`--lectures a b c`). A participant belongs to one lecture, so students stay the clusters, and pooling 2–3 lectures gives one interval instead of several wider ones.
 - The effect and its interval are reported whatever they show, including a null result. With 2–3 lectures the study is probably underpowered, and the report says so.
+
+## Phase 7: Analytics, hardening and write-up
+
+**D-049: JSON logs, and one request id across both services.**
+- **One JSON object per line** in both services, written with the standard library (`app/logs.py`) and a 10-line helper (`lib/log.ts`). No logging dependency: the hosts collect stdout as it is.
+- **Next.js makes the id.** `callAiService` sends a fresh `X-Request-Id` on each call and logs the call under it. FastAPI keeps that id if it is a short plain string (headers are untrusted), else makes one, logs every line of the request under it and echoes it back. Uvicorn's own access line is replaced by one that carries the id.
+- **Generation is traced by ids, not by the request.** Jobs run later on a worker thread, outside the request. So the API logs the job and hotspot ids it queued under the request id, and every worker line has `job_id` and `hotspot_id`, plus `explanation_id` once one exists. Any of the ids finds the others, and the rows link them in the database too. No new column was needed.
+- Logs hold ids, counts, costs and timings only: no student data and no model output.

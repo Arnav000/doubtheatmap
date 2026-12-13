@@ -171,7 +171,8 @@ def create_explanations(
         extra={
             "teacher_id": str(teacher_id),
             "lecture_id": str(lecture_id),
-            "jobs": len(requested),
+            "job_ids": [r.job_id for r in requested],
+            "hotspot_ids": [r.hotspot_id for r in requested],
             "cached": sum(r.cached for r in requested),
         },
     )
@@ -209,6 +210,12 @@ def regenerate_job(
         raise HTTPException(status_code=409, detail=str(e)) from None
     log.info(
         "regeneration requested",
-        extra={"teacher_id": str(teacher_id), "source_job_id": str(job_id), "cached": r.cached},
+        extra={
+            "teacher_id": str(teacher_id),
+            "source_job_id": str(job_id),
+            "job_id": r.job_id,
+            "hotspot_id": r.hotspot_id,
+            "cached": r.cached,
+        },
     )
     return RequestedOut(jobId=r.job_id, hotspotId=r.hotspot_id, status=r.status, cached=r.cached)
