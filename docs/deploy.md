@@ -10,8 +10,12 @@ Two accounts: Vercel (the web app, the AI service and Blob storage) and Neon (Po
 | Neon | Free plan, Postgres 17, one project | Postgres 17 is what CI tests against. Nothing polls the database, so it scales to zero between lectures. |
 | Vercel, web | Hobby project, root directory `apps/web` | `apps/web/vercel.json` pins the functions to `sin1`. |
 | Vercel, AI service | Hobby project, root directory `services/ai` | `services/ai/vercel.json` pins `sin1` and lets requests run 300 s (slide preparation, generation). Vercel finds the FastAPI app in `app/main.py` itself. |
-| Vercel Blob | One public store, connected to both projects | The uploaded PDFs and the slide JPEGs. |
+| Vercel Blob | One public store in `sin1`, connected to both projects with a read-write token | The uploaded PDFs and the slide JPEGs. Stores default to Washington (`iad1`), and preparing a deck writes one file per page from Singapore. |
 | Model | `gemini-3.5-flash-lite`, cost cap $2 per lecture | The eval plan's default model. Change it once the eval has picked one. |
+
+### Free-plan headroom
+
+Vercel Blob's Hobby allowance includes 2,000 advanced operations a month (uploads count), 10 GB of transfer and 1 GB of storage. Each lecture costs one upload for the PDF and one per page, so a 30-page deck uses 31. That allows about 60 such lectures a month. Students load each slide JPEG (about 40 KB) once, so 50 students on a 30-page deck use about 60 MB of transfer. Uploads are the limit to watch: the project's Usage page shows both.
 
 ### Two connection strings
 
@@ -63,7 +67,11 @@ Before the first real call, do the two checks in D-026 and D-027:
    - `INTERNAL_SECRET`.
    - `AI_PROVIDER`: `gemini`. `AI_MODEL`: `gemini-3.5-flash-lite`. `AI_COST_CAP_USD`: `2.00`.
    - `GEMINI_API_KEY`.
-3. **Storage → Create → Blob**, name it `doubtheatmap`, and connect it to this project. That adds `BLOB_READ_WRITE_TOKEN`.
+3. Create the Blob store in Singapore and connect it to this project **with a read-write token**. A store connection uses OIDC by default and adds no `BLOB_READ_WRITE_TOKEN`, but the upload token endpoint and the AI service both need one. With the Vercel CLI, from any folder:
+   ```
+   npx vercel blob create-store doubtheatmap --access public --region sin1
+   npx vercel storage connect doubtheatmap --project <ai project> --auth token --add-rw-token --yes
+   ```
 4. Deploy. `https://<ai project>.vercel.app/health` should return `{"status": "ok"}`.
 5. **Settings → Deployment Protection:** leave Vercel Authentication on for preview deploys only. The production URL must answer the web app's server-to-server calls; `INTERNAL_SECRET` guards every route but `/health`.
 
@@ -72,7 +80,11 @@ Before the first real call, do the two checks in D-026 and D-027:
 1. Import the same repo again as a second project. Set **Root Directory** to `apps/web`.
 2. Leave "Include files outside the root directory" on: the Prisma schema lives in `prisma/` at the repo root.
 3. Node.js version 24.
-4. Connect the same Blob store to this project (Storage → the store → Connect). That adds `BLOB_READ_WRITE_TOKEN` here too.
+4. Connect the Blob store here too, with its own read-write token, then check both projects have one:
+   ```
+   npx vercel storage connect doubtheatmap --project <web project> --auth token --add-rw-token --yes
+   npx vercel storage status doubtheatmap
+   ```
 5. Environment variables (Production):
    - `DATABASE_URL`: the **pooled** Neon URL.
    - `SESSION_SECRET` and `PARTICIPANT_SECRET`.
@@ -102,5 +114,6 @@ For the demo account:
 - Backups beyond what Neon keeps by default.
 - A CI job that runs migrations.
 - Removing a deleted lecture's files from Blob. Nothing deletes lectures yet.
+- Private PDFs. The store is public: anyone with a file's URL can open it. URLs hold the teacher's id and a random UUID, and only the teacher's own pages show them. Slide images were already public under Cloudinary; the PDF was private there.
 
 Add each one when it's needed.
