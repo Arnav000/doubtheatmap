@@ -149,7 +149,7 @@ docs/           SPEC.md (phase plan), decisions.md (design decisions), eval_plan
 
 ## Demo
 
-Demo teacher account: not available yet. There is no deployment. A link and a throwaway login will go here once one exists.
+Demo teacher account: not available yet. There is no deployment. A link and a throwaway login will go here once one exists. How to deploy: [`docs/deploy.md`](docs/deploy.md).
 
 ## Run it locally
 

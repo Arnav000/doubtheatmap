@@ -297,3 +297,9 @@ In a holdout lecture, once a student has opened an explanation:
 - **One seam in the app:** `CLOUDINARY_API_PREFIX`, unset in production, points the Cloudinary SDK and the signed upload at the fake. The SDK calls its API over HTTPS only, so the fake serves HTTPS with a self-signed certificate made by `openssl` on each start. No key is committed. Only the test's app process trusts it (`NODE_TLS_REJECT_UNAUTHORIZED=0` is set there and nowhere else), and the test browser ignores certificate errors. Slide images are served by Playwright itself.
 - **The flow is the spec's:** a teacher signs up and uploads, three students join and tap the same spot (the minimum for a hotspot), the hotspot appears, the teacher asks for an explanation and approves the draft, and a student opens the "?" and reads it.
 - **It needs a Postgres that takes several connections.** The local `prisma dev` database serves one at a time, and two services polling it fail. CI gives the job its own Postgres.
+
+**D-052: Everything in Singapore, and Render's free plan on purpose.**
+- **Singapore for all three:** the students are in India, and every page load makes several database queries and an AI-service call. Singapore is the closest region that Neon, Render and Vercel all offer.
+- **Render's free plan:** it sleeps after 15 idle minutes. The AI service's workers poll Postgres every 2 seconds, so while it's awake Neon never scales to zero, which would use about 180 CU-hours a month against the free plan's 100. With the service asleep, both sleep, and the cost is a cold start of about a minute. The teacher opens the lecture page a minute early.
+- **Pooled URL for Vercel, direct URL for the AI service and migrations:** psycopg's prepared statements and Prisma migrations don't belong behind a transaction pooler.
+- **Migrations run by hand,** not in the Vercel build, so preview deploys never touch production. Details: `docs/deploy.md`.
