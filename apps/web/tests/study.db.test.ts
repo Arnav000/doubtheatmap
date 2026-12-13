@@ -328,6 +328,33 @@ describe.skipIf(!url)("pilot (database)", () => {
     });
   });
 
+  it("outside a study, publishes on approval alone; a later check question goes first", async () => {
+    await db.lecture.update({ where: { id: lectureId }, data: { holdout: false } });
+    const e = await explanation(HOTSPOT);
+    expect((await listPublished(db, lectureId)).map((p) => p.id)).toEqual([e.id]);
+    const [first, second] = e.quizItems.map((q) => q.id);
+    const opened = await panelOf(CONTROL, e.id);
+    expect(opened.questions.map((q) => [q.kind, q.locked])).toEqual([
+      ["ai", false],
+      ["ai", false],
+    ]);
+    await panelOf(CONTROL, e.id, { action: "answer", quizItemId: first, chosenIndex: 0 });
+
+    const t = await setTransferQuestion(db, teacherId, e.id, transfer);
+    if (!t.ok) throw new Error(t.error);
+    const later = await panelOf(CONTROL, e.id);
+    // The answered AI question stays visible; the unanswered one waits for the check question.
+    expect(later.questions.map((q) => [q.kind, q.locked])).toEqual([
+      ["transfer", false],
+      ["ai", false],
+      ["ai", true],
+    ]);
+    expect(await act(CONTROL, e.id, { action: "answer", quizItemId: second, chosenIndex: 0 })).toMatchObject({
+      ok: false,
+      status: 409,
+    });
+  });
+
   it("locks the study switch once a student has opened an explanation", async () => {
     expect(await setHoldout(db, otherTeacherId, lectureId, false)).toMatchObject({ status: 404 });
     expect(await setHoldout(db, teacherId, lectureId, false)).toEqual({

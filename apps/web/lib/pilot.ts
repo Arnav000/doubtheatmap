@@ -3,8 +3,7 @@
 // unit tests and the Python analysis (services/ai/eval/pilot.py) can pin them.
 import { createHash } from "node:crypto";
 import type { Box } from "@/lib/explanations";
-
-export type StudyArm = "treatment" | "control";
+import type { Arm } from "@/lib/study-types";
 
 /**
  * The arm for one student and one region in a holdout lecture (D-044):
@@ -12,7 +11,7 @@ export type StudyArm = "treatment" | "control";
  * last byte of the digest decides: even is treatment, odd is control.
  * Computed on the server only; the client never sends or chooses it.
  */
-export function armFor(participantId: string, hotspotId: string): StudyArm {
+export function armFor(participantId: string, hotspotId: string): Exclude<Arm, "open"> {
   const digest = createHash("sha256").update(`${participantId.toLowerCase()}:${hotspotId.toLowerCase()}`).digest();
   return digest[digest.length - 1] % 2 === 0 ? "treatment" : "control";
 }

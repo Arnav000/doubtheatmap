@@ -84,7 +84,7 @@ async function LectureDetail({ params }: { params: Promise<{ id: string }> }) {
       {lecture.slides.length > 0 && env.aiExplainEnabled() && (
         <>
           <StudySwitch lectureId={id} initialHoldout={lecture.holdout} locked={await lectureHasViews(db, id)} />
-          <ExplanationDrafts lectureId={id} />
+          <ExplanationDrafts lectureId={id} initialStudy={lecture.holdout} />
         </>
       )}
 

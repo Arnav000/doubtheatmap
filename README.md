@@ -24,7 +24,7 @@ Students mark the parts of each lecture slide that confused them. The teacher se
   - Each hotspot shows its unique students and marks, including students who marked the whole slide.
   - If the AI service is down, the heatmap keeps working and the hotspot panel says so.
 - **Explanation drafts** (with `AI_EXPLAIN_ENABLED=true`): "Explain this" freezes a hotspot and queues a job. A worker crops the region, calls the configured vision model (Claude or Gemini) and stores a draft: what the region shows, the likely confusion, an explanation of at most 120 words, and a 2-question quiz.
-  - Drafts are shown only to the teacher. Students see an explanation only after the teacher approves it and adds a check question (below).
+  - Drafts are shown only to the teacher. Students see an explanation only after the teacher approves it (in a study, also after the teacher adds a check question; below).
   - Output is validated strictly, with one repair attempt. Refusals and invalid output are stored as failed drafts, with the raw output.
   - Identical requests reuse the earlier job instead of calling the model again.
   - Every call's tokens, cost and latency are recorded. Spend is capped per lecture ($2 by default), and the teacher sees it against the cap.
@@ -32,7 +32,7 @@ Students mark the parts of each lecture slide that confused them. The teacher se
   - **Approve, edit then approve, reject** (with a reason), or **regenerate**. Earlier attempts stay available under the newest.
   - Every action is logged. Edits store the model's text, the final text and a normalised edit distance.
   - A summary card shows hotspots, drafts generated, approved, rejected, approval rate, mean edit distance and AI cost.
-- **Students see approved explanations** (with `AI_EXPLAIN_ENABLED=true`): once the teacher approves an explanation and writes one check question of their own for it, students see a "?" on that region. Tapping it shows the explanation, then the teacher's question, then the AI's two questions (one answer each, with the right answer shown afterwards), a "did this help?" vote and an "I'm still confused" button.
+- **Students see approved explanations** (with `AI_EXPLAIN_ENABLED=true`): once the teacher approves an explanation, students see a "?" on that region. Tapping it shows the explanation, then the teacher's own check question if they wrote one (required in a study), then the AI's two questions (one answer each, with the right answer shown afterwards), a "did this help?" vote and an "I'm still confused" button.
 - **Randomised pilot:** the teacher can run a lecture as a study. Then, for each student and region, a hash of the two ids puts the student in the explanation group or a questions-only group, so the effect of the explanations can be measured. The server decides what each group is sent, the teacher's question is always answered first, and what students saw is frozen while the study runs. `python -m eval.pilot` reports the difference in accuracy on the teacher's question with a cluster-bootstrap 95% interval over students. Protocol and consent text: [`docs/pilot_protocol.md`](docs/pilot_protocol.md). **No pilot has run yet.**
 - **Offline evaluation tooling** (`services/ai/eval/`): freeze a set of real hotspots, run each condition (context mode × model) through the production pipeline, label the outputs blind, grade them with an LLM judge, and report rates with 95% Wilson intervals, paired McNemar tests and judge–human agreement (Cohen's κ). The plan and hypotheses were committed before any run: [`docs/eval_plan.md`](docs/eval_plan.md). **No results yet:** the eval set, the paid runs and the labelling are still to do.
 
@@ -127,10 +127,10 @@ python -m eval.report --runs eval/results/run_*.jsonl --labels eval/results/labe
 
 ### Pilot analysis
 
-After a lecture run as a study (from `services/ai`):
+After the lectures run as a study (from `services/ai`), pooled into one estimate:
 
 ```
-python -m eval.pilot --lecture <lecture id>    # needs DATABASE_URL; writes eval/results/pilot_<id>/report.md
+python -m eval.pilot --lectures <id> [<id> ...]    # needs DATABASE_URL; writes eval/results/pilot_<ids>/report.md
 ```
 
 ## Credits

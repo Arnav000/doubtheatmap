@@ -251,7 +251,8 @@ A box drawn by hand wasn't marked by real students. So curated items don't inven
 **D-045: The transfer question is a quiz item of its own kind.**
 - It is a `QuizItem` with `source = teacher_transfer` at position 2 (a CHECK ties the two together), so attempts on it and on the AI's questions share one table.
 - The teacher's review edits (`lib/review.ts`) and the AI service's listing only touch `source = ai` items. The transfer question has its own route.
-- An explanation is **published** when it is approved and has its transfer question. Without one there is no primary outcome to measure, so it stays hidden.
+- An explanation is **published** when it is approved. In a lecture run as a study it also needs its transfer question: without one there is no primary outcome to measure, so it stays hidden there. Outside a study the question is optional, since only the study needs it. (Changed after review: at first it was required everywhere, which held back the core feature.)
+- When there is a transfer question, students answer it before the AI's. Outside a study one can be added after a student answered an AI question; that answer stays visible.
 - It locks once any student has answered it.
 
 **D-046: What each arm is sent, and in what order.**
@@ -270,4 +271,5 @@ In a holdout lecture, once a student has opened an explanation:
 **D-048: Pilot analysis by cluster bootstrap over students.**
 - **Primary:** transfer-question accuracy, treatment minus control, over all answered transfer questions. 95% percentile interval from 10,000 resamples of students (each student's answers move together), seed 0. Resamples that draw no student with an answer in one arm are skipped and counted.
 - **Secondary:** the same difference for the AI's questions. Descriptive rates with Wilson intervals for "helpful" (treatment only: control never saw an explanation) and "still confused" per arm. Open and answer counts per arm, and a per-region table.
+- **Several lectures are pooled** into one estimate (`--lectures a b c`). A participant belongs to one lecture, so students stay the clusters, and pooling 2–3 lectures gives one interval instead of several wider ones.
 - The effect and its interval are reported whatever they show, including a null result. With 2–3 lectures the study is probably underpowered, and the report says so.

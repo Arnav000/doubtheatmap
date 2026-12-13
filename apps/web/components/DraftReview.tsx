@@ -40,10 +40,12 @@ const STATUS_BADGE: Record<string, [string, string]> = {
 /** One generation attempt for a hotspot, with the review actions. */
 export function DraftReview({
   item,
+  study,
   onChanged,
   compact = false,
 }: {
   item: ExplanationItem;
+  study: boolean;
   onChanged: () => void;
   compact?: boolean;
 }) {
@@ -95,7 +97,7 @@ export function DraftReview({
             {reviewable && (
               <span className="flex flex-wrap gap-1.5 text-[11px] font-medium">
                 <span className={`rounded-full px-2 py-0.5 ${STATUS_BADGE[e.status][1]}`}>
-                  {STATUS_BADGE[e.status][0]} · {audience(e.status, e.transfer, e.views)}
+                  {STATUS_BADGE[e.status][0]} · {audience(e.status, study && !e.transfer, e.views)}
                 </span>
                 {e.editDistance !== null && (
                   <span className="rounded-full bg-ink/5 px-2 py-0.5 text-ink-muted">
@@ -205,10 +207,10 @@ export function DraftReview({
   );
 }
 
-/** Who sees this attempt: students only once it is approved and has its transfer question. */
-function audience(status: string, transfer: TransferDraft | null, views: number): string {
+/** Who sees this attempt: students once it is approved, and in a study once it also has its check question. */
+function audience(status: string, needsQuestion: boolean, views: number): string {
   if (status !== "approved") return "not shown to students";
-  if (!transfer) return "add a check question to show it to students";
+  if (needsQuestion) return "add a check question to show it in the study";
   return `shown to students · opened by ${views}`;
 }
 
@@ -405,8 +407,8 @@ const EMPTY_QUESTION: Question = { question: "", options: ["", "", "", ""], answ
 
 /**
  * The teacher's own check question for an approved explanation (the pilot's
- * primary outcome). Students see the explanation only once it exists, and it
- * locks once a student has answered it.
+ * primary outcome). Required in a study, optional otherwise; it locks once a
+ * student has answered it.
  */
 function TransferQuestion({
   transfer,
@@ -437,7 +439,7 @@ function TransferQuestion({
           onChange={(change) => setDraft((d) => ({ ...d, ...change }))}
         />
         <p className="text-xs text-ink-faint">
-          Ask about the same idea in a new way, not a copy of the AI&rsquo;s questions. Every student answers it first.
+          Ask about the same idea in a new way, not a copy of the AI&rsquo;s questions. Students answer it before the AI&rsquo;s.
         </p>
         <div className="flex gap-2">
           <button

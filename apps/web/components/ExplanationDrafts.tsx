@@ -9,16 +9,19 @@ import {
   type LectureExplanations,
   type ReviewSummary,
 } from "@/lib/explanations";
+import { STUDY_CHANGED } from "@/lib/study-types";
 
 const POLL_MS = 3000;
 
 /**
  * Teacher review of AI explanation drafts, one panel per hotspot. Students only
- * see what is approved and has a check question (lib/study.ts). Polls while a job is queued or running,
- * and refreshes when the heatmap asks for more drafts.
+ * see what is approved, and in a study only once it has a check question
+ * (lib/study.ts). Polls while a job is queued or running, and refreshes when
+ * the heatmap asks for more drafts.
  */
-export function ExplanationDrafts({ lectureId }: { lectureId: string }) {
+export function ExplanationDrafts({ lectureId, initialStudy }: { lectureId: string; initialStudy: boolean }) {
   const [data, setData] = useState<LectureExplanations | null>(null);
+  const [study, setStudy] = useState(initialStudy);
   const [error, setError] = useState("");
 
   const load = useCallback(async () => {
@@ -41,6 +44,12 @@ export function ExplanationDrafts({ lectureId }: { lectureId: string }) {
     window.addEventListener(EXPLANATIONS_REQUESTED, refresh);
     return () => window.removeEventListener(EXPLANATIONS_REQUESTED, refresh);
   }, [load]);
+
+  useEffect(() => {
+    const onStudy = (ev: Event) => setStudy((ev as CustomEvent<boolean>).detail);
+    window.addEventListener(STUDY_CHANGED, onStudy);
+    return () => window.removeEventListener(STUDY_CHANGED, onStudy);
+  }, []);
 
   useEffect(() => {
     if (!pending) return;
@@ -67,7 +76,8 @@ export function ExplanationDrafts({ lectureId }: { lectureId: string }) {
         <div>
           <h2 className="text-base font-semibold text-ink">Explanation drafts</h2>
           <p className="mt-0.5 text-xs text-ink-muted">
-            Only you can see drafts. Students see an explanation once you approve it and add your check question.
+            Only you can see drafts. Students see an explanation once you approve it
+            {study ? " and add your check question" : ""}.
           </p>
         </div>
         {data && (
@@ -88,7 +98,7 @@ export function ExplanationDrafts({ lectureId }: { lectureId: string }) {
       <ul className="mt-4 space-y-4">
         {groups.map(([latest, ...earlier]) => (
           <li key={latest.hotspot.id} className="rounded-lg border border-line">
-            <DraftReview item={latest} onChanged={reload} />
+            <DraftReview item={latest} study={study} onChanged={reload} />
             {earlier.length > 0 && (
               <details className="border-t border-line px-4 py-2">
                 <summary className="cursor-pointer text-xs text-ink-muted">
@@ -97,7 +107,7 @@ export function ExplanationDrafts({ lectureId }: { lectureId: string }) {
                 <ul className="mt-2 space-y-3">
                   {earlier.map((item) => (
                     <li key={item.job.id} className="rounded-md border border-line">
-                      <DraftReview item={item} onChanged={reload} compact />
+                      <DraftReview item={item} study={study} onChanged={reload} compact />
                     </li>
                   ))}
                 </ul>

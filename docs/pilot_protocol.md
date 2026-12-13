@@ -10,7 +10,7 @@ When students mark part of a slide as confusing and the teacher approves an AI-d
 
 1. The teacher turns on **Run this lecture as a study** before the lecture. It can't be turned off once students have opened an explanation.
 2. During or after the lecture, students mark confusing regions as usual. The teacher asks for explanations, reviews them, and approves the good ones.
-3. For each approved explanation the teacher writes one **check question** (the transfer question): four options, on the same idea, worded differently from the AI's questions. Only then do students see a "?" marker on that region.
+3. For each approved explanation in a study lecture the teacher writes one **check question** (the transfer question): four options, on the same idea, worded differently from the AI's questions. Only then do students see a "?" marker on that region.
 4. When a student taps the marker, the server puts them in one of two groups for that region, at random but reproducibly:
    - **Explanation:** the explanation, then the check question, then the AI's two questions, a "did this help?" vote and an "I'm still confused" button.
    - **Questions only:** the same three questions and the "still confused" button, without the explanation.
@@ -52,7 +52,7 @@ The study runs during 2–3 lectures, plus the following week for students who r
 
 ## Analysis (fixed before the data is seen)
 
-`python -m eval.pilot --lecture <id>` writes `report.md` and `report.json` (D-048):
+`python -m eval.pilot --lectures <id> [<id> ...]` pools every lecture of the study and writes `report.md` and `report.json` (D-048):
 - **Primary:** check-question accuracy, explanation group minus questions-only group, with a 95% cluster-bootstrap interval over students.
 - **Secondary:** the same for the AI's questions; the "helpful" rate; the "still confused" rate per group; open and answer counts per group; a per-region table.
 - Every recorded group is checked against the assignment rule. Explanations withdrawn by the teacher during the study stay in the analysis and are flagged.

@@ -34,7 +34,11 @@ interface Published extends PublishedRegion {
   hotspotId: string;
 }
 
-/** The lecture's published explanations, one per region (the latest). */
+/**
+ * The lecture's published explanations, one per region (the latest). Approved is
+ * enough; in a study the teacher's check question is required too, since it is
+ * the outcome being measured (D-045).
+ */
 export async function listPublished(db: Client, lectureId: string): Promise<Published[]> {
   const rows = await db.$queryRaw<
     {
@@ -51,11 +55,12 @@ export async function listPublished(db: Client, lectureId: string): Promise<Publ
     FROM "Explanation" e
     JOIN "Hotspot" h ON h.id = e."hotspotId"
     JOIN "Slide" s ON s.id = h."slideId"
+    JOIN "Lecture" l ON l.id = s."lectureId"
     WHERE s."lectureId" = ${lectureId}::uuid
       AND e.status = 'approved'
-      AND EXISTS (
+      AND (NOT l.holdout OR EXISTS (
         SELECT 1 FROM "QuizItem" q
-        WHERE q."explanationId" = e.id AND q.source = 'teacher_transfer' AND q.status = 'approved')
+        WHERE q."explanationId" = e.id AND q.source = 'teacher_transfer' AND q.status = 'approved'))
     ORDER BY e."createdAt" DESC, e.id`;
   return latestPerRegion(
     rows.map(({ id, hotspotId, slideNumber, x, y, w, h }) => ({
@@ -93,7 +98,7 @@ export async function openExplanation(
   return { ok: true, value: await panel(db, participantId, explanationId) };
 }
 
-/** One answer per question. The transfer question must be answered before the AI's (D-046). */
+/** One answer per question. A check question, when there is one, is answered before the AI's (D-046). */
 export async function answerQuestion(
   db: Db,
   participantId: string,
@@ -119,7 +124,7 @@ export async function answerQuestion(
     if (item.source === "ai") {
       const transfer = items.find((q) => q.source === "teacher_transfer");
       const answered =
-        transfer &&
+        !transfer ||
         (await tx.quizAttempt.count({
           where: { participantId, quizItemId: transfer.id },
         })) > 0;
@@ -244,14 +249,16 @@ async function panel(db: Client, participantId: string, explanationId: string): 
   });
   const seesText = view.arm !== "control";
   const ordered = [...items.filter((q) => q.source === "teacher_transfer"), ...items.filter((q) => q.source === "ai")];
-  const transferAnswered = ordered.some((q) => q.source === "teacher_transfer" && q.attempts.length > 0);
+  const transfer = ordered.find((q) => q.source === "teacher_transfer");
+  const transferAnswered = !transfer || transfer.attempts.length > 0;
   return {
     id: explanationId,
     arm: view.arm,
     text: seesText ? explanation.text : null,
     questions: ordered.map((q) => {
-      const locked = q.source === "ai" && !transferAnswered;
       const attempt = q.attempts[0];
+      // Outside a study a check question can be added after a student answered the AI's.
+      const locked = q.source === "ai" && !transferAnswered && !attempt;
       return {
         id: q.id,
         kind: q.source === "teacher_transfer" ? "transfer" : "ai",

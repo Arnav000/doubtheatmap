@@ -40,5 +40,8 @@ export interface StudentPanel {
   stillConfused: boolean;
 }
 
+/** Window event the study switch fires with the new value, so the drafts list can update its labels. */
+export const STUDY_CHANGED = "study:changed";
+
 export const STUDY_NOTICE =
   "This lecture is part of a small study of AI-written explanations. For each highlighted region you may see an explanation, or only a short quiz. Your answers are anonymous.";

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { STUDY_CHANGED } from "@/lib/study-types";
 
 /**
  * Runs the lecture as a study: each student sees each explanation, or only
@@ -32,6 +33,7 @@ export function StudySwitch({
       const data = (await res.json().catch(() => ({}))) as { holdout?: boolean; error?: string };
       if (!res.ok) throw new Error(data.error ?? "Couldn't change that. Try again.");
       setHoldout(Boolean(data.holdout));
+      window.dispatchEvent(new CustomEvent<boolean>(STUDY_CHANGED, { detail: Boolean(data.holdout) }));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Couldn't reach the server. Try again.");
     } finally {
@@ -52,7 +54,8 @@ export function StudySwitch({
       </label>
       <p className="mt-1 text-xs text-ink-muted">
         Half the students, chosen at random for each region, get only the check questions, so you can measure whether
-        the explanations help. Students see a notice. See docs/pilot_protocol.md before turning this on.
+        the explanations help. Students see a notice, and an explanation reaches them only once it has your check
+        question. See docs/pilot_protocol.md before turning this on.
         {locked ? " Locked: students have already opened explanations." : ""}
       </p>
       {error && (
