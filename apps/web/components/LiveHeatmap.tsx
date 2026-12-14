@@ -109,8 +109,8 @@ export function LiveHeatmap({
         text:
           fresh === 0
             ? "Already asked for: see the drafts below."
-            : `Generating ${drafts(fresh)}${reused ? ` (${reused} already asked for)` : ""}. ` +
-              "Drafts appear below, visible only to you.",
+            : `Asked for ${drafts(fresh)}${reused ? ` (${reused} already asked for)` : ""}. ` +
+              "It takes a few seconds; drafts appear under Explanation drafts below, visible only to you.",
       });
     } finally {
       setSaving(null);
