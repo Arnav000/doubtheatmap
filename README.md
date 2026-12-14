@@ -245,16 +245,15 @@ After the lectures run as a study (from `services/ai`), pooled into one estimate
 ```
 python -m eval.pilot --lectures <id> [<id> ...]    # needs DATABASE_URL; writes eval/results/pilot_<ids>/report.md
 ```
-
-## Credits
-
-v1 was built with [ARIHANTJAIN2006](https://github.com/ARIHANTJAIN2006), in `Classroom-Doubt-Heatmap-`. v2 is a rewrite.
-
 ## What I learned
 
 - **Serverless removes the background worker, so design for that first.** My first plan had a worker thread that picked up generation jobs. On Vercel nothing runs between requests, so jobs now run inside a "drain" request that the app fires after the teacher clicks Explain. A Postgres advisory lock makes sure only one drain runs at a time. Once I designed for that limit, the system got simpler: one fewer process to deploy, monitor and pay for.
 - **Time limits only hold if you add up the worst case.** A function gets 300 seconds. My first design could overrun that, because the model SDKs retry on their own and each retry can wait a full timeout. Setting a 60 s timeout with no SDK retries, and a 10 s window to claim the next job, made the worst case about 165 s. I count waits now, not just successful calls.
 - **The end-to-end test found a bug that unit tests and mocks couldn't.** Uploads stuck at 0% in the browser because Vercel Blob's streaming upload needs HTTP/2, and my fake Blob server only spoke HTTP/1.1. A real browser against a realistic fake found it before users did.
 - **A user saying "it's slow" didn't mean the system was slow.** In the first live test, generation felt stuck. The logs showed Gemini answered in 3.9 s, and the draft was already further down the page. The message by the button still said "Generating…". The fix was one line of text, but finding it took logs with request IDs on both services.
+
+## Credits
+
+v1 was built with [ARIHANTJAIN2006](https://github.com/ARIHANTJAIN2006), in `Classroom-Doubt-Heatmap-`. v2 is a rewrite.
 - **Deployment settings can silently differ from config files.** The region in `vercel.json` was ignored, so functions first ran in Mumbai while the database was in Singapore. A missing secret also crashed startup, which took down the health check along with everything else. I now verify a deployment from its logs and metadata, not from what the config says.
 - **Keeping a human in the loop made the AI part cheap and safe to ship.** Students only see explanations the teacher approved, and generation happens only when a teacher asks for it. With that, a real explanation costs about $0.002, and a lecture's spend is capped at $2.
