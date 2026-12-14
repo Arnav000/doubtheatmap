@@ -74,9 +74,9 @@ The browser never talks to the AI service. Next.js checks the session and owners
 - **Structured logs:** one JSON object per line in both services. Next.js sends an `X-Request-Id` on each call to FastAPI, and every log line of that request carries it. Generation is traced by job, hotspot and explanation ids (D-049).
 - **Offline evaluation tooling** (`services/ai/eval/`): freeze a set of real hotspots, run each condition (context mode and model) through the production pipeline, label the outputs blind, grade them with an LLM judge, and report rates with 95% Wilson intervals, paired McNemar tests and judge–human agreement (Cohen's κ). The plan and hypotheses were committed before any run: [`docs/eval_plan.md`](docs/eval_plan.md).
 
-> **Not yet verified against a real model:** generation runs end to end locally and in the end-to-end test with a fake model, and both provider adapters are tested against fake SDK clients. No call to a real Claude or Gemini API has been made yet.
+> **Verified against a real model: Gemini only.** On the live deployment, Gemini (`gemini-3.5-flash-lite`) drafted an explanation and quiz for a real hotspot, in 3.9 s, for $0.0019. The Claude adapter has only been tested against a fake SDK client.
 
-> **Not yet verified against a live Blob store:** uploads, slide rendering and the drain run end to end in the end-to-end test against a fake Blob API that follows `@vercel/blob`'s requests, and the AI service's dependencies have been built and run on Vercel. Nothing has run against a real Blob store yet.
+> **Verified on the live deployment:** upload to Vercel Blob, slide rendering, students marking from several phones, hotspots, generation through the drain, approval, and a student opening and voting on the explanation.
 
 ## Results
 
@@ -147,7 +147,7 @@ docs/           SPEC.md (phase plan), decisions.md (design decisions), eval_plan
 
 ## Demo
 
-Demo teacher account: not available yet. There is no deployment. A link and a throwaway login will go here once one exists. How to deploy: [`docs/deploy.md`](docs/deploy.md).
+Live: **https://doubtheatmap-web.vercel.app** (Vercel and Neon, Singapore). Sign up as a teacher and upload a PDF, then join from a phone with the lecture's code. How it's deployed: [`docs/deploy.md`](docs/deploy.md).
 
 ## Run it locally
 
