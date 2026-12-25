@@ -93,7 +93,7 @@ jobs:
       - id: browser
         background: true
         run: |
-          npx playwright install --only-shell chromium
+          npx playwright install --only-shell no-such-browser
           shell=$(find ~/.cache/ms-playwright -name chrome-headless-shell -type f)
           if ldd "$shell" | grep "not found"; then npx playwright install-deps chromium; fi
       - run: npm run build
