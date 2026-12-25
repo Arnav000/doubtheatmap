@@ -15,94 +15,58 @@ jobs:
       run:
         working-directory: apps/web
     # The mark-rule tests (tests/*.db.test.ts) run against a real Postgres.
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: doubtheatmap_web_test
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s --health-timeout 5s --health-retries 10
     env:
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/doubtheatmap_web_test
       TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/doubtheatmap_web_test
       TEST_DB_CONCURRENT: "1"
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - id: postgres
+        uses: ./.github/actions/postgres
         with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: apps/web/package-lock.json
-      - run: npm ci
-      - run: npm run lint
-      - run: npm run typecheck
-      - run: npx prisma migrate deploy
-      - run: npm test
+          database: doubtheatmap_web_test
+        background: true
+      - uses: ./.github/actions/web-deps
+      - wait: postgres
+      - parallel:
+          - run: npm run lint
+          - run: npm run typecheck
+          - run: npx prisma migrate deploy && npm test
+      # Not in the group above: typecheck and build both write .next.
       - run: npm run build
         env:
           NEXT_TELEMETRY_DISABLED: "1"
 
   ai:
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: doubtheatmap_test
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s --health-timeout 5s --health-retries 10
     env:
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/doubtheatmap_test
       TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/doubtheatmap_test
       TEST_DB_CONCURRENT: "1"
     steps:
       - uses: actions/checkout@v5
+      - parallel:
+          - uses: ./.github/actions/postgres
+            with:
+              database: doubtheatmap_test
+          - uses: ./.github/actions/web-deps
+          - uses: ./.github/actions/ai-deps
       # Prisma owns migrations: apply them first, then the Python tests check
       # the SQLAlchemy mirror against the result (schema-drift test).
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: apps/web/package-lock.json
-      - run: npm ci && npx prisma migrate deploy
+      - run: npx prisma migrate deploy
         working-directory: apps/web
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.12"
-          cache: pip
-          cache-dependency-path: services/ai/pyproject.toml
-      - run: pip install -e ".[dev]"
-        working-directory: services/ai
-      - run: ruff check . && ruff format --check .
-        working-directory: services/ai
-      - run: mypy app eval tests
-        working-directory: services/ai
-      - run: pytest -q
-        working-directory: services/ai
+      - parallel:
+          - run: ruff check . && ruff format --check .
+            working-directory: services/ai
+          - run: mypy app eval tests
+            working-directory: services/ai
+          - run: pytest -q
+            working-directory: services/ai
 
   # One Playwright test of the whole flow, with the model and Vercel Blob faked
   # (apps/web/e2e). It starts the built app, the AI service and the fake itself.
   e2e:
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: doubtheatmap_e2e
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s --health-timeout 5s --health-retries 10
     env:
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/doubtheatmap_e2e
       E2E_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/doubtheatmap_e2e
@@ -115,22 +79,26 @@ jobs:
         working-directory: apps/web
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - id: postgres
+        uses: ./.github/actions/postgres
         with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: apps/web/package-lock.json
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.12"
-          cache: pip
-          cache-dependency-path: services/ai/pyproject.toml
-      - run: pip install -e ".[dev]"
-        working-directory: services/ai
-      - run: npm ci
-      - run: npx prisma migrate deploy
+          database: doubtheatmap_e2e
+        background: true
+      - id: ai-deps
+        uses: ./.github/actions/ai-deps
+        background: true
+      - uses: ./.github/actions/web-deps
+      # The runner image already has Chromium's system libraries, so skip apt
+      # unless one is missing.
+      - id: browser
+        background: true
+        run: |
+          npx playwright install --only-shell chromium
+          shell=$(find ~/.cache/ms-playwright -name chrome-headless-shell -type f)
+          if ldd "$shell" | grep "not found"; then npx playwright install-deps chromium; fi
       - run: npm run build
-      - run: npx playwright install --with-deps chromium
+      - wait: [postgres, ai-deps, browser]
+      - run: npx prisma migrate deploy
       - run: npm run test:e2e
       - uses: actions/upload-artifact@v4
         if: failure()

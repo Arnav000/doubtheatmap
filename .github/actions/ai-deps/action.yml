@@ -1,0 +1,15 @@
+name: Install AI service packages
+description: Sets up Python 3.12 and installs services/ai with its dev tools.
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v6
+      with:
+        python-version: "3.12"
+    - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      with:
+        version: 0.14.0
+        enable-cache: false # downloading takes 2-3s, as long as restoring a cache
+    - shell: bash
+      working-directory: services/ai
+      run: uv pip install --system -e ".[dev]"
