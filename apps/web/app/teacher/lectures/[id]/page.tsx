@@ -23,6 +23,9 @@ async function requestOrigin(): Promise<string> {
   return `${proto}://${host}`;
 }
 
+/** The start of a slide's text. Its card shows two lines, about 110 characters at the widest. */
+const preview = (text: string) => Array.from(text).slice(0, 200).join("");
+
 async function LectureDetail({ params }: { params: Promise<{ id: string }> }) {
   const teacherId = await currentTeacherId();
   if (!teacherId) redirect("/login");
@@ -105,7 +108,7 @@ async function LectureDetail({ params }: { params: Promise<{ id: string }> }) {
               <div className="px-3 py-2">
                 <p className="text-xs font-medium text-ink">Slide {slide.slideNumber}</p>
                 <p className="mt-0.5 line-clamp-2 text-xs text-ink-faint">
-                  {slide.text === null ? "Text not read yet" : slide.text || "No text on this slide"}
+                  {slide.text === null ? "Text not read yet" : preview(slide.text) || "No text on this slide"}
                 </p>
               </div>
             </Card>
