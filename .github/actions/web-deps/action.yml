@@ -1,0 +1,24 @@
+name: Install web packages
+description: Sets up Node and apps/web/node_modules, restored from cache when the lockfile is unchanged.
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v5
+      with:
+        node-version: 24
+    # package.json is in the key so that editing it without the lockfile still
+    # reaches `npm ci`, which fails when the two disagree.
+    - id: modules
+      uses: actions/cache@v6
+      with:
+        path: apps/web/node_modules
+        key: web-modules-${{ runner.os }}-${{ runner.arch }}-node24-${{ hashFiles('apps/web/package-lock.json', 'apps/web/package.json') }}
+    - if: steps.modules.outputs.cache-hit != 'true'
+      shell: bash
+      working-directory: apps/web
+      run: npm ci
+    # `npm ci` does this in postinstall. The client is generated outside node_modules.
+    - if: steps.modules.outputs.cache-hit == 'true'
+      shell: bash
+      working-directory: apps/web
+      run: npm run db:generate
