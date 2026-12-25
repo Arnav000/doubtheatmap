@@ -2,6 +2,7 @@
 bootstrap, the analysis rules and loading from the database."""
 
 import json
+import random
 from pathlib import Path
 
 import pytest
@@ -63,6 +64,21 @@ def test_difference_resamples_students_not_answers() -> None:
     d = difference(one_heavy, resamples=2000, seed=0)
     assert d.ci is not None and d.ci[0] <= 0.0
     assert d.skipped > 0  # some resamples draw no control student
+
+
+def test_difference_is_unchanged_for_uneven_students() -> None:
+    # Published intervals must not move: values recorded from the original
+    # implementation, which summed each count separately.
+    rng = random.Random(7)
+    data = [
+        Attempt(f"s{s}", f"e{i}", f"h{i}", "ai", rng.choice([Arm.treatment, Arm.control]), rng.random() < 0.6)
+        for s, answers in enumerate([1, 40, 3, 1, 9])
+        for i in range(answers)
+    ]
+    d = difference(data, resamples=2000, seed=0)
+    assert (d.treatment, d.control) == ((15, 23), (19, 31))
+    assert (d.diff, d.ci) == (0.03927068723702665, (-0.4666666666666667, 0.6))
+    assert (d.resamples, d.skipped) == (1989, 11)
 
 
 def test_difference_needs_both_arms() -> None:
