@@ -6,11 +6,13 @@ slides, so the lecture is complete when the upload request returns. Running
 it again overwrites the same images and rows, so a retry is harmless.
 """
 
+import io
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 
 import pymupdf
+from PIL import Image
 from sqlalchemy import Engine, text
 
 from app.blob import BlobStore
@@ -37,6 +39,15 @@ class PreparedPage:
     text: str
 
 
+def _jpeg(pix: pymupdf.Pixmap) -> bytes:
+    """Encoded by Pillow, several times faster than PyMuPDF's own encoder. Full
+    colour resolution, as PyMuPDF writes, so coloured text stays sharp."""
+    out = io.BytesIO()
+    image = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
+    image.save(out, "JPEG", quality=JPEG_QUALITY, subsampling=0, optimize=True)
+    return out.getvalue()
+
+
 def read_pdf(pdf: bytes, max_pages: int) -> list[PreparedPage]:
     """Renders and reads every page, or raises PrepareRejected."""
     try:
@@ -59,7 +70,7 @@ def read_pdf(pdf: bytes, max_pages: int) -> list[PreparedPage]:
                 pages.append(
                     PreparedPage(
                         number=i + 1,
-                        jpeg=bytes(pix.tobytes("jpeg", jpg_quality=JPEG_QUALITY)),
+                        jpeg=_jpeg(pix),
                         text=clean(page.get_text("text")),
                     )
                 )

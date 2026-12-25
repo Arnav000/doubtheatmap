@@ -9,6 +9,7 @@ dependencies = [
   "sqlalchemy~=2.1.10",
   "psycopg[binary]~=3.3.10",
   "pymupdf~=2.2",
+  "pillow>=12.2,<14",  # encodes the slide JPEGs
   "httpx~=0.29.0",
   # Model providers (Phase 3). Only the one named by AI_PROVIDER is used.
   "anthropic~=2.20",
