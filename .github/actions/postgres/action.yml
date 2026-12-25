@@ -17,6 +17,9 @@ runs:
       env:
         POSTGRES_DB: ${{ inputs.database }}
       run: |
+        df -h /var/lib/docker /var/lib/containerd; time (sudo systemctl stop docker.socket docker containerd
+        sudo mount -t tmpfs tmpfs /var/lib/docker; sudo mount -t tmpfs tmpfs /var/lib/containerd
+        sudo systemctl start containerd docker)
         date +%T.%N; time docker pull -q postgres:17; time docker run --detach --name postgres --publish 5432:5432 \
           --env POSTGRES_USER=postgres --env POSTGRES_PASSWORD=postgres --env POSTGRES_DB \
           --tmpfs /var/lib/postgresql/data postgres:17 -c fsync=off
