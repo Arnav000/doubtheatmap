@@ -1,7 +1,8 @@
 """Test doubles for the generation pipeline. No test calls a real model API."""
 
+import itertools
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any
@@ -23,20 +24,24 @@ class FakeBlobStore(BlobStore):
         super().__init__(token="vercel_blob_rw_fakestore_x")
         object.__setattr__(self, "files", {})
         object.__setattr__(self, "fail_after", fail_after)
+        object.__setattr__(self, "attempts", itertools.count())
 
     files: dict[str, tuple[bytes, str]]
     fail_after: int | None
+    attempts: Iterator[int]  # counts across threads: uploads run several at once
 
     def put(self, pathname: str, data: bytes, content_type: str) -> str:
-        if self.fail_after is not None and len(self.files) >= self.fail_after:
+        attempt = next(self.attempts)
+        if self.fail_after is not None and attempt >= self.fail_after:
             raise RuntimeError("blob store unavailable")
         url = f"https://fakestore.public.blob.vercel-storage.com/{pathname}"
         self.files[url] = (data, content_type)
         return url
 
     def delete(self, urls: list[str]) -> None:
-        for url in urls:
-            self.files.pop(url, None)
+        for stored in list(self.files):
+            if any(stored == url or stored.endswith(f".com/{url}") for url in urls):
+                del self.files[stored]
 
 
 class FakeDownloads(dict[str, bytes]):

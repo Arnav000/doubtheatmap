@@ -1,3 +1,5 @@
+import threading
+
 import pymupdf
 import pytest
 from fastapi.testclient import TestClient
@@ -58,6 +60,27 @@ def test_prepares_every_slide(client: TestClient, clean_db: Engine) -> None:
     image, content_type = store.files[rows[0][1]]
     assert rows[0][1].endswith(f"slides/{lecture_id}/1.jpg") and content_type == "image/jpeg"
     assert pymupdf.Pixmap(image).width == SLIDE_WIDTH
+
+
+def test_slides_upload_at_the_same_time_and_keep_their_order(clean_db: Engine) -> None:
+    both_uploading = threading.Barrier(2, timeout=10)
+
+    class MeetingStore(FakeBlobStore):
+        def put(self, pathname: str, data: bytes, content_type: str) -> str:
+            both_uploading.wait()  # raises unless a second upload is running too
+            return super().put(pathname, data, content_type)
+
+    s = seed(clean_db, code="PRE234", slides=0)
+    downloads = FakeDownloads({PDF_URL: make_pdf(["A", "B", "C", "D"])})
+
+    assert prepare_lecture(clean_db, MeetingStore(), downloads, s.lecture_id, s.teacher_id, 150) == 4
+    rows = slides(clean_db, s.lecture_id)
+    assert [(n, url.rsplit("/", 1)[1], t) for n, url, t in rows] == [
+        (1, "1.jpg", "A"),
+        (2, "2.jpg", "B"),
+        (3, "3.jpg", "C"),
+        (4, "4.jpg", "D"),
+    ]
 
 
 def test_running_it_again_changes_nothing(client: TestClient, clean_db: Engine) -> None:
