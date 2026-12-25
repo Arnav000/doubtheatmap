@@ -17,9 +17,9 @@ runs:
       env:
         POSTGRES_DB: ${{ inputs.database }}
       run: |
-        docker run --detach --name postgres --publish 5432:5432 \
+        date +%T.%N; time docker pull -q postgres:17; time docker run --detach --name postgres --publish 5432:5432 \
           --env POSTGRES_USER=postgres --env POSTGRES_PASSWORD=postgres --env POSTGRES_DB \
-          --tmpfs /var/lib/postgresql/data postgres:17-alpine -c fsync=off
+          --tmpfs /var/lib/postgresql/data postgres:17 -c fsync=off
         for _ in $(seq 300); do
           if docker exec postgres pg_isready -h 127.0.0.1 -U postgres; then exit 0; fi
           sleep 0.2

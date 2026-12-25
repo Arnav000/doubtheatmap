@@ -11,4 +11,4 @@ runs:
         enable-cache: false
     - shell: bash
       working-directory: services/ai
-      run: uv pip install --system --compile-bytecode -e ".[dev]"
+      run: uv pip install --system -e ".[dev]"
