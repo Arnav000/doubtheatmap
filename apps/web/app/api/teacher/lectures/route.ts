@@ -81,8 +81,7 @@ export async function POST(request: Request) {
       const isUniqueViolation =
         error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002";
       if (!isUniqueViolation) throw error;
-      const target = String((error.meta as { target?: unknown } | undefined)?.target ?? "");
-      if (target.includes("pdfUrl")) {
+      if (violatedIndex(error) === "Lecture_pdfUrl_key") {
         return Response.json({ error: "This upload was already used." }, { status: 409 });
       }
     }
@@ -104,6 +103,15 @@ export async function POST(request: Request) {
     return Response.json({ error: error ?? "The PDF can't be used." }, { status: 400 });
   }
   return Response.json({ error: "Couldn't prepare the slides. Try again." }, { status: 503 });
+}
+
+/** The unique index a P2002 error hit. With a driver adapter, Prisma leaves
+ * `meta.target` unset and keeps the database's own error here instead. */
+function violatedIndex(error: Prisma.PrismaClientKnownRequestError): string | undefined {
+  const meta = error.meta as
+    | { driverAdapterError?: { cause?: { constraint?: { index?: string } } } }
+    | undefined;
+  return meta?.driverAdapterError?.cause?.constraint?.index;
 }
 
 async function discardBlob(url: string) {
