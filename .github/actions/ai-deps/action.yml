@@ -8,7 +8,7 @@ runs:
         python-version: "3.12"
     - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       with:
-        cache-dependency-glob: services/ai/pyproject.toml
+        enable-cache: false
     - shell: bash
       working-directory: services/ai
       run: uv pip install --system --compile-bytecode -e ".[dev]"
