@@ -168,9 +168,9 @@ npm run dev
 ```bash
 cd services/ai
 cp .env.example .env          # same database and Blob token as the web app
-python -m venv .venv
+uv venv                       # or: python -m venv .venv
 .venv/Scripts/activate        # macOS/Linux: source .venv/bin/activate
-pip install -e ".[dev]"
+uv pip install -e ".[dev]"    # or: pip install -e ".[dev]"
 uvicorn app.main:app --env-file .env --reload
 ```
 
