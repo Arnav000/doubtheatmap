@@ -1,6 +1,7 @@
 """The generation queue and worker, end to end against the database, with a fake model."""
 
 import json
+from dataclasses import replace
 from decimal import Decimal
 from typing import Any
 
@@ -16,6 +17,7 @@ from app.providers import ProviderError, RawResult
 from tests.conftest import SECRET
 from tests.fakes import MODEL, FakeProvider, config, good_output
 from tests.test_hotspots_api import add_students, headers, mark, seed
+from tests.test_providers import gemini_that_times_out_on_repair
 
 
 def hot_lecture(engine: Engine, code: str = "GEN234", email: str = "t@example.com") -> tuple[str, str]:
@@ -101,6 +103,20 @@ def test_repair_attempt_fixes_bad_output(clean_db: Engine) -> None:
     assert e["status"] == "draft"
     assert (e["tokensIn"], e["tokensOut"]) == (2000, 400)  # both calls counted
     assert "--- repair attempt ---" in e["rawOutput"]
+
+
+def test_a_timed_out_gemini_repair_still_records_the_first_call(clean_db: Engine) -> None:
+    provider = gemini_that_times_out_on_repair()
+    teacher, lecture = hot_lecture(clean_db)
+    cfg = replace(config(), provider=provider)
+    [req] = request(clean_db, cfg, teacher, lecture)
+    process_one(clean_db, cfg)
+
+    assert job_row(clean_db, req.job_id)["status"] == "failed"
+    e = explanation(clean_db, req.job_id)
+    assert "Repair attempt failed" in e["error"]
+    assert (e["tokensIn"], e["tokensOut"]) == (300, 100)
+    assert e["costUsd"] > 0  # the paid first call counts against the cap
 
 
 def test_unrepairable_output_fails_and_keeps_raw_output(clean_db: Engine) -> None:
