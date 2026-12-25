@@ -4,10 +4,11 @@ import json
 import logging
 from collections.abc import Iterator
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app.logs import JsonFormatter, clean_request_id, request_id
+from app.logs import JsonFormatter, clean_request_id, request_id, setup
 from app.main import app
 
 
@@ -63,6 +64,21 @@ def test_exceptions_are_one_line(lines: Lines) -> None:
 def test_clean_request_id(given: str | None, kept: bool) -> None:
     out = clean_request_id(given)
     assert (out == given) is kept and 0 < len(out) <= 64
+
+
+def test_http_clients_do_not_log_urls(capsys: pytest.CaptureFixture[str]) -> None:
+    root = logging.getLogger()
+    before = root.handlers, root.level
+    setup()
+    try:
+        transport = httpx.MockTransport(lambda request: httpx.Response(200))
+        with httpx.Client(transport=transport) as client:
+            client.get("https://blob.test/uploads/secret.pdf")
+        logging.getLogger("app.test").info("still logged")
+    finally:
+        root.handlers, root.level = before
+    err = capsys.readouterr().err
+    assert "still logged" in err and "secret.pdf" not in err
 
 
 def test_middleware_echoes_and_logs_the_request_id(lines: Lines) -> None:
