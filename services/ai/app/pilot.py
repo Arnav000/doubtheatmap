@@ -106,16 +106,18 @@ def difference(attempts: Sequence[Attempt], resamples: int = RESAMPLES, seed: in
         return Difference(t, c, None, None, 0, 0)
     point = t[0] / t[1] - c[0] / c[1]
 
-    students = list(per.values())
+    # Each student's four counts packed into one integer, so a resample is one
+    # sum. A field holds the largest total any resample can reach.
+    width = (len(per) * max(max(c) for c in per.values())).bit_length()
+    mask = (1 << width) - 1
+    students = [c[0] | c[1] << width | c[2] << 2 * width | c[3] << 3 * width for c in per.values()]
     rng = random.Random(seed)
     diffs: list[float] = []
     skipped = 0
     for _ in range(resamples):
-        sample = rng.choices(students, k=len(students))
-        tk = sum(s[0] for s in sample)
-        tn = sum(s[1] for s in sample)
-        ck = sum(s[2] for s in sample)
-        cn = sum(s[3] for s in sample)
+        total = sum(rng.choices(students, k=len(students)))
+        tk, tn = total & mask, total >> width & mask
+        ck, cn = total >> 2 * width & mask, total >> 3 * width
         if not tn or not cn:
             skipped += 1
             continue
