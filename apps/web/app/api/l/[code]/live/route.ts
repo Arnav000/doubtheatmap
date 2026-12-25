@@ -1,5 +1,5 @@
 import { db } from "@/lib/db";
-import { touchParticipant } from "@/lib/heatmap-data";
+import { touchFromPoll } from "@/lib/heatmap-data";
 import { unauthorized } from "@/lib/http";
 import { liveEtag } from "@/lib/live";
 import { studentContext } from "@/lib/student";
@@ -12,7 +12,7 @@ import { studentContext } from "@/lib/student";
 export async function GET(request: Request, ctx: RouteContext<"/api/l/[code]/live">) {
   const student = await studentContext((await ctx.params).code);
   if (!student) return unauthorized();
-  await touchParticipant(db, student.participantId);
+  await touchFromPoll(db, student.participantId);
 
   const { currentSlide } = student.lecture;
   const etag = liveEtag(currentSlide);

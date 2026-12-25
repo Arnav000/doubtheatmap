@@ -2,9 +2,9 @@
 // They need a database migrated by `prisma migrate deploy` (CI provides one)
 // and are skipped when TEST_DATABASE_URL isn't set.
 import { PrismaPg } from "@prisma/adapter-pg";
-import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { PrismaClient } from "@/lib/generated/prisma/client";
-import { lectureHeatmap, setLiveSlide, touchParticipant } from "@/lib/heatmap-data";
+import { lectureHeatmap, setLiveSlide, touchFromPoll, touchParticipant } from "@/lib/heatmap-data";
 import { MAX_REGION_MARKS, addMark, listMarks, removeMark } from "@/lib/marks";
 
 const url = process.env.TEST_DATABASE_URL;
@@ -189,6 +189,32 @@ describe.skipIf(!url)("confusion marks (database)", () => {
     await touchParticipant(db, f.alice);
     expect((await db.participant.findUniqueOrThrow({ where: { id: f.alice } })).lastSeenAt).toEqual(seen);
     expect((await lectureHeatmap(db, f.teacherId, f.lectureId, 1, 8))?.active).toBe(1);
+  });
+
+  it("the live poll writes again a minute after its own last write, and not before", async () => {
+    const old = new Date(Date.now() - 10 * 60_000);
+    const age = (id: string) => db.participant.update({ where: { id }, data: { lastSeenAt: old } });
+    const poll = async (id: string) => {
+      await touchFromPoll(db, id);
+      return (await db.participant.findUniqueOrThrow({ where: { id } })).lastSeenAt > old;
+    };
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
+    try {
+      await age(f.alice);
+      expect(await poll(f.alice)).toBe(true);
+      await age(f.alice);
+      vi.advanceTimersByTime(59_000);
+      expect(await poll(f.alice)).toBe(false);
+      vi.advanceTimersByTime(1_000);
+      expect(await poll(f.alice)).toBe(true);
+
+      // Bob was seen moments ago (joining, or another instance): that poll writes nothing, so the next must still try.
+      await touchFromPoll(db, f.bob);
+      await age(f.bob);
+      expect(await poll(f.bob)).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it.skipIf(!concurrent)("keeps the cap under simultaneous taps", async () => {
