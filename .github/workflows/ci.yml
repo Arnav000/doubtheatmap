@@ -77,9 +77,11 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-          cache: pip
-          cache-dependency-path: services/ai/pyproject.toml
-      - run: pip install -e ".[dev]"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: 0.14.0
+          enable-cache: false # downloading takes 2-3s, as long as restoring a cache
+      - run: uv pip install --system -e ".[dev]"
         working-directory: services/ai
       - run: ruff check . && ruff format --check .
         working-directory: services/ai
@@ -123,9 +125,11 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-          cache: pip
-          cache-dependency-path: services/ai/pyproject.toml
-      - run: pip install -e ".[dev]"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: 0.14.0
+          enable-cache: false # downloading takes 2-3s, as long as restoring a cache
+      - run: uv pip install --system -e ".[dev]"
         working-directory: services/ai
       - run: npm ci
       - run: npx prisma migrate deploy
