@@ -24,8 +24,8 @@ from app.generation import (
     ContextModeName,
     GenerationConfig,
     JobBusy,
+    claimable,
     drain,
-    lecture_spend,
     list_explanations,
     owns_lecture,
     regenerate,
@@ -192,11 +192,14 @@ def get_explanations(
     with engine.connect() as conn:
         if not owns_lecture(conn, str(lecture_id), str(teacher_id)):
             raise HTTPException(status_code=404, detail="Lecture not found.")
+        summary = review_summary(conn, str(lecture_id))
         return {
             "model": cfg.provider.model,
-            "spentUsd": str(lecture_spend(conn, str(lecture_id))),
+            "spentUsd": summary["costUsd"],
             "capUsd": str(cfg.cost_cap_usd),
-            "summary": review_summary(conn, str(lecture_id)),
+            # Next.js starts a drain only when one would find work (D-053).
+            "claimable": claimable(conn, cfg.stale_lock_seconds),
+            "summary": summary,
             "items": list_explanations(conn, str(lecture_id)),
         }
 
