@@ -45,10 +45,13 @@ test("a teacher's approved explanation reaches a confused student", async ({ bro
   for (let i = 0; i < 3; i++) {
     const context = await browser.newContext();
     const s = await context.newPage();
+    // The next slide is fetched while the student is still on this one.
+    const nextSlide = s.waitForResponse((r) => r.url().endsWith("/2.jpg") && r.ok());
     await s.goto(`/join?code=${code}`);
     await s.getByRole("button", { name: "Join" }).click();
     await expect(s).toHaveURL(new RegExp(`/l/${code}$`));
     await tapSlide(s);
+    await nextSlide;
     students.push(s);
   }
 

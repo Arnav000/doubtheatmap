@@ -117,6 +117,21 @@ export function SlideViewer({
   const following = live !== null;
   const shown = following ? indexOf(live) : index;
 
+  const image = useRef<HTMLImageElement>(null);
+  const nextUrl = slides[shown + 1]?.imageUrl;
+  // Fetch the next slide's image early, so moving on shows it at once. Only after
+  // the current one has loaded: on a slow connection they'd share the bandwidth.
+  useEffect(() => {
+    const img = image.current;
+    if (!img || !nextUrl) return;
+    const preload = () => {
+      new Image().src = nextUrl;
+    };
+    if (img.complete) return preload();
+    img.addEventListener("load", preload, { once: true });
+    return () => img.removeEventListener("load", preload);
+  }, [nextUrl]);
+
   const slide = slides[shown];
   if (!slide) return <p className="text-center text-sm text-ink-muted">This lecture has no slides.</p>;
 
@@ -201,6 +216,7 @@ export function SlideViewer({
         <div className="relative">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
+            ref={image}
             src={slide.imageUrl}
             alt={`Slide ${slide.slideNumber}`}
             onClick={onTap}
