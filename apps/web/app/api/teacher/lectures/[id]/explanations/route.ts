@@ -4,7 +4,7 @@ import { currentTeacherId } from "@/lib/auth";
 import { callAiService, drainGeneration } from "@/lib/ai-service";
 import { db } from "@/lib/db";
 import { env } from "@/lib/env";
-import { CONTEXT_MODES, type LectureExplanations } from "@/lib/explanations";
+import { CONTEXT_MODES, needsDrain, type LectureExplanations } from "@/lib/explanations";
 import { GRID_SIZES } from "@/lib/heatmap";
 import { notFound, parseJson, unauthorized } from "@/lib/http";
 import { isUuid } from "@/lib/paths";
@@ -46,9 +46,8 @@ export async function GET(_request: Request, ctx: Ctx) {
   if ("error" in auth) return auth.error;
   const res = await callAiService(`/internal/lectures/${auth.id}/explanations`, auth.teacherId);
   if (res.ok) {
-    // Jobs still pending may have lost their function to a timeout: restart them.
     const data = (await res.clone().json().catch(() => null)) as LectureExplanations | null;
-    if (data?.items?.some((i) => i.job.status === "queued" || i.job.status === "running")) after(drainGeneration);
+    if (needsDrain(data)) after(drainGeneration);
   }
   return res;
 }

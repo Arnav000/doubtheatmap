@@ -118,8 +118,17 @@ export interface LectureExplanations {
   model: string;
   spentUsd: string;
   capUsd: string;
+  /** Whether a drain started now would find a job. Missing from an AI service deployed before this field. */
+  claimable?: boolean;
   summary: ReviewSummary;
   items: ExplanationItem[];
+}
+
+/** Jobs still pending may have lost their function to a timeout, or be waiting out a backoff: restart them,
+ * unless the AI service says no job can be claimed yet (one is running, or the backoff isn't over). */
+export function needsDrain(data: LectureExplanations | null): boolean {
+  const pending = data?.items?.some((i) => i.job.status === "queued" || i.job.status === "running") ?? false;
+  return pending && data?.claimable !== false;
 }
 
 /** Fired on `window` after the teacher asks for explanations, so the drafts panel refreshes. */

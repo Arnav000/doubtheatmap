@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { levenshtein, normalisedEditDistance } from "@/lib/edit-distance";
+import { needsDrain, type LectureExplanations } from "@/lib/explanations";
 import { ReviewInput, quizText } from "@/lib/review";
 
 describe("edit distance", () => {
@@ -58,5 +59,22 @@ describe("review input", () => {
     expect(quizText({ question: "Q", options: ["a", "b", "c", "d"], answerIndex: 2, rationale: "R" })).toBe(
       "Q\n- a\n- b\n* c\n- d\nR",
     );
+  });
+});
+
+describe("restarting generation from the teacher's poll", () => {
+  const data = (status: string, claimable?: boolean) =>
+    ({ claimable, items: [{ job: { status } }] }) as unknown as LectureExplanations;
+
+  it("drains only when a job is pending and can be claimed now", () => {
+    expect(needsDrain(data("queued", true))).toBe(true);
+    expect(needsDrain(data("running", true))).toBe(true);
+    expect(needsDrain(data("queued", false))).toBe(false);
+    expect(needsDrain(data("done", true))).toBe(false);
+    expect(needsDrain(null)).toBe(false);
+  });
+
+  it("still drains when the AI service is an older version that doesn't say", () => {
+    expect(needsDrain(data("queued"))).toBe(true);
   });
 });

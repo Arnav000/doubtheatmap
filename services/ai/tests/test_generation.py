@@ -11,7 +11,14 @@ from sqlalchemy import Engine, text
 
 from app import generation
 from app.api import router
-from app.generation import BudgetReached, GenerationConfig, drain, process_one, request_explanations
+from app.generation import (
+    BudgetReached,
+    GenerationConfig,
+    claimable,
+    drain,
+    process_one,
+    request_explanations,
+)
 from app.providers import ProviderError, RawResult
 from tests.conftest import SECRET
 from tests.fakes import MODEL, FakeProvider, config, good_output
@@ -274,9 +281,11 @@ def test_explanations_api(clean_db: Engine) -> None:
 
     res = client.post(url, json={"slideNumber": 2, "grid": 8}, headers=headers(teacher))
     assert res.status_code == 201
+    assert client.get(url, headers=headers(teacher)).json()["claimable"] is True
     process_one(clean_db, cfg)
 
     body = client.get(url, headers=headers(teacher)).json()
+    assert body["claimable"] is False
     assert (body["model"], body["spentUsd"], body["capUsd"]) == (MODEL, "0.000800", "2.00")
     [item] = body["items"]
     assert item["job"]["status"] == "done"
@@ -461,6 +470,55 @@ def test_jobs_run_one_at_a_time_across_drains(clean_db: Engine) -> None:
 
     assert drain(clean_db, cfg) == 0
     assert job_row(clean_db, b.job_id)["status"] == "queued"
+
+
+@pytest.mark.parametrize(
+    ("status", "attempts", "locked", "expected"),
+    [
+        ("queued", 0, None, True),
+        ("queued", 1, "30 seconds", False),  # backing off after a retryable error
+        ("queued", 1, "-1 second", True),
+        ("running", 1, "0 seconds", False),  # another drain is on it
+        ("running", 1, "-1 hour", True),
+        ("running", 3, "-1 hour", True),  # out of attempts: a drain still has to mark it failed
+        ("done", 1, None, False),
+    ],
+)
+def test_claimable_says_whether_a_drain_would_find_work(
+    clean_db: Engine, status: str, attempts: int, locked: str | None, expected: bool
+) -> None:
+    teacher, lecture = hot_lecture(clean_db)
+    cfg = config()
+    [req] = request(clean_db, cfg, teacher, lecture)
+    with clean_db.begin() as conn:
+        conn.execute(
+            text(
+                """UPDATE "GenerationJob" SET status = CAST(:s AS "JobStatus"), attempts = :a,
+                   "lockedAt" = now() + CAST(:l AS interval)"""
+            ),
+            {"s": status, "a": attempts, "l": locked},
+        )
+    before = job_row(clean_db, req.job_id)
+
+    with clean_db.connect() as conn:
+        assert claimable(conn, cfg.stale_lock_seconds) is expected
+    drain(clean_db, cfg)
+    assert (job_row(clean_db, req.job_id)["status"] != before["status"]) is expected
+
+
+def test_nothing_is_claimable_while_any_lectures_job_runs(clean_db: Engine) -> None:
+    cfg = config()
+    teacher, lecture = hot_lecture(clean_db)
+    request(clean_db, cfg, teacher, lecture)
+    other_teacher, other_lecture = hot_lecture(clean_db, code="OTH234", email="o@example.com")
+    [running] = request(clean_db, cfg, other_teacher, other_lecture)
+    with clean_db.begin() as conn:
+        conn.execute(
+            text("""UPDATE "GenerationJob" SET status = 'running', "lockedAt" = now() WHERE id = :id"""),
+            {"id": running.job_id},
+        )
+    with clean_db.connect() as conn:
+        assert claimable(conn, cfg.stale_lock_seconds) is False
 
 
 def test_drain_endpoint(clean_db: Engine) -> None:

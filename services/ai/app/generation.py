@@ -462,6 +462,28 @@ CLAIM_SQL = text(
 )
 
 
+# Whether a drain started now would find work: the same rules as EXPIRE_SQL and
+# CLAIM_SQL. A stale running job counts whatever its attempts, since only a
+# drain marks it failed.
+CLAIMABLE_SQL = text(
+    """
+    SELECT NOT EXISTS (
+        SELECT 1 FROM "GenerationJob"
+        WHERE status = 'running' AND "lockedAt" >= now() - make_interval(secs => :stale_seconds)
+    )
+    AND EXISTS (
+        SELECT 1 FROM "GenerationJob"
+        WHERE (status = 'queued' AND ("lockedAt" IS NULL OR "lockedAt" <= now()))
+           OR (status = 'running' AND "lockedAt" < now() - make_interval(secs => :stale_seconds))
+    )
+    """
+)
+
+
+def claimable(conn: Connection, stale_seconds: int) -> bool:
+    return bool(conn.execute(CLAIMABLE_SQL, {"stale_seconds": stale_seconds}).scalar_one())
+
+
 def claim_next(engine: Engine, stale_seconds: int, max_attempts: int) -> ClaimedJob | None:
     params = {"stale_seconds": stale_seconds, "max_attempts": max_attempts}
     with engine.begin() as conn:
