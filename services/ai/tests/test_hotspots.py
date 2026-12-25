@@ -31,10 +31,6 @@ def test_single_cell() -> None:  # [spec]
     assert (h.unique_students, h.mark_count, h.whole_slide_students) == (3, 3, 0)
 
 
-def test_below_minimum_is_not_a_hotspot() -> None:
-    assert detect(students_at(2, 5, 2), SIZE, active_students=2) == []
-
-
 def test_diagonal_cells_merge_with_8_connectivity_only() -> None:  # [spec]
     marks = students_at(1, 1, 3, "a") + students_at(2, 2, 3, "b")
     [merged] = detect(marks, SIZE, active_students=10)

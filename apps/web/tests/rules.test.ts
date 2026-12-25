@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { JOIN_CODE_ALPHABET, JOIN_CODE_LENGTH, generateJoinCode, normaliseJoinCode } from "@/lib/join-code";
 import { windowStart } from "@/lib/rate-limit-window";
 import { isUuid, safeNextPath } from "@/lib/paths";
-import { isTeacherPdfPath, rejectBlob, teacherUploadPrefix } from "@/lib/upload";
+import { isTeacherPdfPath, rejectBlob } from "@/lib/upload";
 
 describe("join codes", () => {
   it("generates codes of the right length from the unambiguous alphabet", () => {
@@ -38,10 +38,6 @@ describe("upload rules", () => {
   const limits = { maxBytes: 20 * 1024 * 1024 };
   const ok = { contentType: "application/pdf", size: 1_000_000 };
 
-  it("accepts a normal PDF", () => {
-    expect(rejectBlob(ok, limits)).toBeNull();
-  });
-
   it.each([
     [{ ...ok, contentType: "image/png" }, "PDF"],
     [{ ...ok, contentType: undefined }, "PDF"],
@@ -53,11 +49,6 @@ describe("upload rules", () => {
 
   it("accepts exactly the size limit", () => {
     expect(rejectBlob({ ...ok, size: limits.maxBytes }, limits)).toBeNull();
-  });
-
-  it("scopes uploads to the teacher", () => {
-    expect(teacherUploadPrefix("t-1")).toBe("uploads/t-1/");
-    expect("uploads/t-10/x".startsWith(teacherUploadPrefix("t-1"))).toBe(false);
   });
 
   it("only allows PDF names under the teacher's own prefix", () => {

@@ -44,7 +44,7 @@ ignore_missing_imports = true
 
 # PyMuPDF ships without type hints, so allow untyped calls where it's used.
 [[tool.mypy.overrides]]
-module = ["app.text_extraction", "app.bundle", "app.prepare", "eval.common", "tests.pdfs", "tests.fakes", "tests.test_bundle", "tests.test_prepare"]
+module = ["app.bundle", "app.prepare", "eval.common", "tests.pdfs", "tests.fakes", "tests.test_bundle", "tests.test_prepare"]
 disallow_untyped_calls = false
 warn_return_any = false
 
