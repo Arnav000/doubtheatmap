@@ -1,0 +1,28 @@
+name: Start Postgres
+description: >-
+  Starts Postgres 17 on localhost:5432 and waits until it accepts connections.
+  A step instead of a job `services:` entry, so it can run in the background
+  while packages install.
+inputs:
+  database:
+    description: Database to create
+    required: true
+runs:
+  using: composite
+  steps:
+    # The data is thrown away with the runner, so keep it in memory and skip fsync.
+    # -h 127.0.0.1: the image's setup phase listens on the Unix socket only, so
+    # this doesn't report ready too early.
+    - shell: bash
+      env:
+        POSTGRES_DB: ${{ inputs.database }}
+      run: |
+        docker run --detach --name postgres --publish 5432:5432 \
+          --env POSTGRES_USER=postgres --env POSTGRES_PASSWORD=postgres --env POSTGRES_DB \
+          --tmpfs /var/lib/postgresql/data postgres:17 -c fsync=off
+        for _ in $(seq 300); do
+          if docker exec postgres pg_isready -h 127.0.0.1 -U postgres; then exit 0; fi
+          sleep 0.2
+        done
+        docker logs postgres
+        exit 1
