@@ -8,6 +8,8 @@ it again overwrites the same images and rows, so a retry is harmless.
 
 import logging
 from collections.abc import Callable
+from concurrent.futures import FIRST_EXCEPTION, ThreadPoolExecutor, wait
+from contextvars import copy_context
 from dataclasses import dataclass
 
 import pymupdf
@@ -20,6 +22,9 @@ log = logging.getLogger(__name__)
 
 SLIDE_WIDTH = 1600  # pixels; what students see, and what generation crops from
 JPEG_QUALITY = 80
+# Slides sent to Blob at once. A 150-page deck (the largest allowed) is 150
+# uploads, well under the store's per-minute limit.
+UPLOAD_WORKERS = 8
 
 
 class PrepareRejected(Exception):
@@ -101,8 +106,25 @@ def prepare_lecture(
     pages = read_pdf(download(_pdf_url(engine, lecture_id, teacher_id)), max_pages)
     urls: list[str] = []
     try:
-        for page in pages:
-            urls.append(store.put(f"slides/{lecture_id}/{page.number}.jpg", page.jpeg, "image/jpeg"))
+        with ThreadPoolExecutor(UPLOAD_WORKERS) as pool:
+            puts = [
+                # The copied context keeps the request id on the worker threads' log lines.
+                pool.submit(
+                    copy_context().run,
+                    store.put,
+                    f"slides/{lecture_id}/{p.number}.jpg",
+                    p.jpeg,
+                    "image/jpeg",
+                )
+                for p in pages
+            ]
+            wait(puts, return_when=FIRST_EXCEPTION)
+            pool.shutdown(cancel_futures=True)  # after a failure, start no more
+        # Every started upload has ended, so `urls` names each file to remove if one failed.
+        urls = [put.result() for put in puts if not put.cancelled() and put.exception() is None]
+        for put in puts:
+            if not put.cancelled():
+                put.result()  # raises the failure
         with engine.begin() as conn:
             conn.execute(
                 SAVE_SLIDE_SQL,
