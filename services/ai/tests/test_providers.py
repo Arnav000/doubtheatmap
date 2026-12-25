@@ -129,6 +129,20 @@ def gemini_response(finish: Any = types.FinishReason.STOP, blocked: Any = None) 
     )
 
 
+def gemini_that_times_out_on_repair() -> GeminiProvider:
+    """The first reply breaks the output rules and is billed; the second call times out."""
+    client = FakeGemini(gemini_response())
+    first = client.models.generate_content
+
+    def generate_content(**kwargs: Any) -> Any:
+        if len(kwargs["contents"]) > 1:  # the repair call carries the rejected reply
+            raise httpx2.ReadTimeout("timed out")
+        return first(**kwargs)
+
+    client.models.generate_content = generate_content
+    return GeminiProvider("gemini-3.5-flash-lite", client)
+
+
 def test_gemini_request_shape() -> None:
     client = FakeGemini(gemini_response())
     result = GeminiProvider("gemini-3.5-flash-lite", client).generate(BUNDLE, "explain_v1")
@@ -166,9 +180,19 @@ def test_gemini_billed_stops(response: Any, message: str) -> None:
         (errors.ServerError(503, {"error": {"message": "down"}}), True),
         (errors.ClientError(429, {"error": {"message": "slow down"}}), True),
         (errors.ClientError(400, {"error": {"message": "bad"}}), False),
+        (httpx2.ReadTimeout("timed out"), True),
+        (httpx2.RemoteProtocolError("server disconnected"), True),
     ],
 )
 def test_gemini_error_mapping(error: Exception, retryable: bool) -> None:
     with pytest.raises(ProviderError) as e:
         GeminiProvider("gemini-3.5-flash-lite", FakeGemini(error=error)).generate(BUNDLE, "explain_v1")
     assert e.value.retryable is retryable
+
+
+def test_gemini_connection_errors_never_show_the_key() -> None:
+    # httpx2 quotes a malformed key in this error, and teachers see job errors.
+    error = httpx2.LocalProtocolError("Illegal header value b'FAKE\\nKEY'")
+    with pytest.raises(ProviderError) as e:
+        GeminiProvider("gemini-3.5-flash-lite", FakeGemini(error=error)).generate(BUNDLE, "explain_v1")
+    assert "KEY" not in str(e.value)

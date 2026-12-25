@@ -13,6 +13,7 @@ dependencies = [
   # Model providers (Phase 3). Only the one named by AI_PROVIDER is used.
   "anthropic~=2.20",
   "google-genai~=3.9",
+  "httpx2~=2.18",  # the HTTP client google-genai raises connection errors from
 ]
 
 [project.optional-dependencies]

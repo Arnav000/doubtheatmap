@@ -217,6 +217,7 @@ class GeminiProvider:
         return {"model": self.model, "contents": contents, "config": config}
 
     def generate(self, bundle: Bundle, prompt_version: str, repair: Repair | None = None) -> RawResult:
+        import httpx2
         from google.genai import errors
 
         request = self._request(bundle, prompt_version, repair)
@@ -227,6 +228,8 @@ class GeminiProvider:
             raise ProviderError(f"Gemini server error {e.code}: {e.message}", retryable=True) from e
         except errors.ClientError as e:
             raise ProviderError(f"Gemini API error {e.code}: {e.message}", retryable=e.code == 429) from e
+        except httpx2.TransportError as e:  # timeouts and dropped connections; its text can quote the key
+            raise ProviderError(f"Gemini connection error ({type(e).__name__}).", retryable=True) from e
 
         usage = response.usage_metadata
         tokens_in = (usage.prompt_token_count or 0) if usage else 0
