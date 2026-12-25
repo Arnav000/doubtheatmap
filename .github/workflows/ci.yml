@@ -60,7 +60,7 @@ jobs:
             working-directory: services/ai
           - run: mypy app eval tests
             working-directory: services/ai
-          - run: pytest -q
+          - run: pytest -q --durations=25
             working-directory: services/ai
 
   # One Playwright test of the whole flow, with the model and Vercel Blob faked
