@@ -55,4 +55,7 @@ def setup(level: int = logging.INFO) -> None:
         logger = logging.getLogger(name)
         logger.handlers = []
         logger.propagate = True
-    logging.getLogger("uvicorn.access").setLevel(logging.WARNING)
+    # The HTTP clients (ours and the model SDKs') log every request's full URL at
+    # INFO: a line per slide uploaded, and the PDF's unguessable address.
+    for name in ("uvicorn.access", "httpx", "httpx2"):
+        logging.getLogger(name).setLevel(logging.WARNING)
