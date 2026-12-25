@@ -100,9 +100,27 @@ export async function setLiveSlide(
 /**
  * Marks the participant as seen, at most once a minute, so the live poll
  * doesn't write on every request. Feeds the "active students" count.
+ * Returns whether it wrote.
  */
-export async function touchParticipant(client: PrismaClient, participantId: string): Promise<void> {
-  await client.$executeRaw`
+export async function touchParticipant(client: PrismaClient, participantId: string): Promise<boolean> {
+  const count = await client.$executeRaw`
     UPDATE "Participant" SET "lastSeenAt" = now()
     WHERE "id" = ${participantId}::uuid AND "lastSeenAt" < now() - interval '60 seconds'`;
+  return count > 0;
+}
+
+const MAX_REMEMBERED = 5000;
+/** When this server instance last wrote each participant's `lastSeenAt`, oldest first. */
+const touchedAt = new Map<string, number>();
+
+/** touchParticipant for the live poll: skips the query while this instance's own last write is under a minute old. */
+export async function touchFromPoll(client: PrismaClient, participantId: string): Promise<void> {
+  const now = Date.now();
+  if (now - (touchedAt.get(participantId) ?? 0) < 60_000) return;
+  // Only a write counts: after a touch that changed nothing, the row could be
+  // almost a minute old already, and waiting another would drop an active student.
+  if (!(await touchParticipant(client, participantId))) return;
+  touchedAt.delete(participantId);
+  touchedAt.set(participantId, now);
+  if (touchedAt.size > MAX_REMEMBERED) touchedAt.delete(touchedAt.keys().next().value!);
 }
