@@ -180,6 +180,14 @@ The two services share `INTERNAL_SECRET` (at least 32 characters). Next.js sends
 
 ## Tests
 
+Run every lint, type and test check for both services at once:
+
+```bash
+node scripts/check.mjs        # or "web" / "ai" for one service
+```
+
+It prints one line per check and the full output of any that fail. With `TEST_DATABASE_URL` set, the two test suites take turns, because they empty the same database. The checks one by one:
+
 ```bash
 # web (the mark-rule tests in tests/*.db.test.ts are skipped without a database;
 # point TEST_DATABASE_URL at a throwaway database, because they empty it)
