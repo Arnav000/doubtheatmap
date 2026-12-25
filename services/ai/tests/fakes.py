@@ -39,8 +39,9 @@ class FakeBlobStore(BlobStore):
         return url
 
     def delete(self, urls: list[str]) -> None:
-        for url in urls:
-            self.files.pop(url, None)
+        for stored in list(self.files):
+            if any(stored == url or stored.endswith(f".com/{url}") for url in urls):
+                del self.files[stored]
 
 
 class FakeDownloads(dict[str, bytes]):

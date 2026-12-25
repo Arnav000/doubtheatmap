@@ -104,27 +104,20 @@ def prepare_lecture(
     """Returns the page count. Raises PrepareRejected for a file that isn't a
     usable PDF, LectureNotFound, or anything else for a transient failure."""
     pages = read_pdf(download(_pdf_url(engine, lecture_id, teacher_id)), max_pages)
-    urls: list[str] = []
+    paths = [f"slides/{lecture_id}/{p.number}.jpg" for p in pages]
     try:
         with ThreadPoolExecutor(UPLOAD_WORKERS) as pool:
             puts = [
                 # The copied context keeps the request id on the worker threads' log lines.
-                pool.submit(
-                    copy_context().run,
-                    store.put,
-                    f"slides/{lecture_id}/{p.number}.jpg",
-                    p.jpeg,
-                    "image/jpeg",
-                )
-                for p in pages
+                pool.submit(copy_context().run, store.put, path, p.jpeg, "image/jpeg")
+                for p, path in zip(pages, paths, strict=True)
             ]
             wait(puts, return_when=FIRST_EXCEPTION)
             pool.shutdown(cancel_futures=True)  # after a failure, start no more
-        # Every started upload has ended, so `urls` names each file to remove if one failed.
-        urls = [put.result() for put in puts if not put.cancelled() and put.exception() is None]
         for put in puts:
             if not put.cancelled():
-                put.result()  # raises the failure
+                put.result()  # raises the failure, if there was one
+        urls = [put.result() for put in puts]
         with engine.begin() as conn:
             conn.execute(
                 SAVE_SLIDE_SQL,
@@ -141,9 +134,10 @@ def prepare_lecture(
                 {"n": len(pages), "id": lecture_id},
             )
     except Exception:
-        log.exception("couldn't save the slides", extra={"lecture_id": lecture_id, "uploaded": len(urls)})
+        log.exception("couldn't save the slides", extra={"lecture_id": lecture_id})
         try:
-            store.delete(urls)
+            # All of them: an upload that timed out here may still have been stored.
+            store.delete(paths)
         except Exception:
             log.exception("couldn't remove the slide images", extra={"lecture_id": lecture_id})
         raise

@@ -46,6 +46,7 @@ class BlobStore:
         return url
 
     def delete(self, urls: list[str]) -> None:
+        """Removes files by URL or pathname. One that doesn't exist is ignored."""
         if not urls:
             return
         response = httpx.post(
