@@ -130,7 +130,12 @@ jobs:
       - run: npm ci
       - run: npx prisma migrate deploy
       - run: npm run build
-      - run: npx playwright install --with-deps chromium
+      # The runner image already has Chromium's system libraries, so skip apt
+      # unless one is missing.
+      - run: |
+          npx playwright install --only-shell chromium
+          shell=$(find ~/.cache/ms-playwright -name chrome-headless-shell -type f)
+          if ldd "$shell" | grep "not found"; then npx playwright install-deps chromium; fi
       - run: npm run test:e2e
       - uses: actions/upload-artifact@v4
         if: failure()
