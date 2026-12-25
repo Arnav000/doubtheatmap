@@ -10,6 +10,8 @@ import httpx
 
 DEFAULT_API_URL = "https://vercel.com/api/blob"
 API_VERSION = "13"
+# Built once: loading the CA certificates takes about 10 ms of CPU, and a deck is many uploads.
+TLS = httpx.create_ssl_context()
 
 
 @dataclass(frozen=True)
@@ -40,6 +42,7 @@ class BlobStore:
                 "x-allow-overwrite": "1",
             },
             timeout=60,
+            verify=TLS,
         )
         response.raise_for_status()
         url: str = response.json()["url"]
